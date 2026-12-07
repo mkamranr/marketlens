@@ -1,0 +1,28 @@
+# Seed instruments. `mock` holds parameters for the synthetic demo-data generator only
+# (start price on 2019-01-01, annual drift, annual volatility). They are NOT real market statistics.
+
+instruments:
+  # Indices
+  - {symbol: SPX, name: S&P 500, asset_class: index, exchange: INDEX, currency: USD, timezone: America/New_York, mock: {price: 2500, drift: 0.11, vol: 0.18}}
+  - {symbol: NDX, name: NASDAQ 100, asset_class: index, exchange: INDEX, currency: USD, timezone: America/New_York, mock: {price: 6300, drift: 0.15, vol: 0.22}}
+  - {symbol: DJI, name: Dow Jones Industrial Average, asset_class: index, exchange: INDEX, currency: USD, timezone: America/New_York, mock: {price: 23300, drift: 0.08, vol: 0.17}}
+  # Equities
+  - {symbol: AAPL, name: Apple Inc., asset_class: equity, exchange: NASDAQ, currency: USD, timezone: America/New_York, sector: Technology, industry: Consumer Electronics, mock: {price: 39, drift: 0.25, vol: 0.30}}
+  - {symbol: MSFT, name: Microsoft Corporation, asset_class: equity, exchange: NASDAQ, currency: USD, timezone: America/New_York, sector: Technology, industry: Software, mock: {price: 100, drift: 0.22, vol: 0.28}}
+  - {symbol: NVDA, name: NVIDIA Corporation, asset_class: equity, exchange: NASDAQ, currency: USD, timezone: America/New_York, sector: Technology, industry: Semiconductors, mock: {price: 3.5, drift: 0.55, vol: 0.50}}
+  - {symbol: TSLA, name: Tesla Inc., asset_class: equity, exchange: NASDAQ, currency: USD, timezone: America/New_York, sector: Consumer Cyclical, industry: Automobiles, mock: {price: 22, drift: 0.35, vol: 0.60}}
+  - {symbol: AMZN, name: Amazon.com Inc., asset_class: equity, exchange: NASDAQ, currency: USD, timezone: America/New_York, sector: Consumer Cyclical, industry: Internet Retail, mock: {price: 75, drift: 0.15, vol: 0.32}}
+  - {symbol: JPM, name: JPMorgan Chase & Co., asset_class: equity, exchange: NYSE, currency: USD, timezone: America/New_York, sector: Financial Services, industry: Banks, mock: {price: 97, drift: 0.14, vol: 0.26}}
+  # ETFs
+  - {symbol: SPY, name: SPDR S&P 500 ETF Trust, asset_class: etf, exchange: NYSE Arca, currency: USD, timezone: America/New_York, mock: {price: 250, drift: 0.11, vol: 0.18}}
+  - {symbol: QQQ, name: Invesco QQQ Trust, asset_class: etf, exchange: NASDAQ, currency: USD, timezone: America/New_York, mock: {price: 155, drift: 0.15, vol: 0.22}}
+  # Crypto (trades continuously)
+  - {symbol: BTC-USD, name: Bitcoin, asset_class: crypto, exchange: CRYPTO, currency: USD, timezone: UTC, mock: {price: 3800, drift: 0.55, vol: 0.65}}
+  - {symbol: ETH-USD, name: Ethereum, asset_class: crypto, exchange: CRYPTO, currency: USD, timezone: UTC, mock: {price: 140, drift: 0.50, vol: 0.75}}
+  - {symbol: SOL-USD, name: Solana, asset_class: crypto, exchange: CRYPTO, currency: USD, timezone: UTC, mock: {price: 1.5, drift: 0.80, vol: 1.00}}
+  # Forex
+  - {symbol: EURUSD, name: Euro / US Dollar, asset_class: forex, exchange: FX, currency: USD, timezone: UTC, mock: {price: 1.14, drift: 0.0, vol: 0.07}}
+  - {symbol: USDJPY, name: US Dollar / Japanese Yen, asset_class: forex, exchange: FX, currency: JPY, timezone: UTC, mock: {price: 110, drift: 0.04, vol: 0.09}}
+  # Commodities
+  - {symbol: XAUUSD, name: Gold Spot, asset_class: commodity, exchange: COMEX, currency: USD, timezone: America/New_York, mock: {price: 1280, drift: 0.12, vol: 0.15}}
+  - {symbol: WTI, name: WTI Crude Oil, asset_class: commodity, exchange: NYMEX, currency: USD, timezone: America/New_York, mock: {price: 46, drift: 0.04, vol: 0.40}}

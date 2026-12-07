@@ -1,0 +1,21 @@
+# Market-data provider configuration.
+# Provider selection is per asset class. Only the mock provider exists in Phase 1.
+# Real providers (Polygon, Tiingo, CoinGecko, ...) will be added as adapters implementing
+# app.providers.base.MarketDataProvider; credentials come from environment variables only.
+
+providers:
+  - id: mock
+    type: mock
+    enabled: true
+    description: Deterministic synthetic data for development. NOT real market data.
+    license:
+      redistribution: none
+      delay: demo
+
+routing:
+  equity: mock
+  etf: mock
+  index: mock
+  crypto: mock
+  forex: mock
+  commodity: mock
