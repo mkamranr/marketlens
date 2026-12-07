@@ -95,4 +95,5 @@ def test_alembic_migration_creates_schema(tmp_path):
     subprocess.run([sys.executable, "-m", "alembic", "upgrade", "head"], check=True,
                    env={**os.environ, "DATABASE_URL": url})
     tables = set(inspect(create_engine(url)).get_table_names())
-    assert {"instruments", "market_bars", "market_quotes", "data_providers"} <= tables
+    assert {"instruments", "market_bars", "market_quotes", "data_providers", "llm_providers", "news_articles",
+            "research_runs", "agent_runs", "evidence_items", "audit_logs"} <= tables

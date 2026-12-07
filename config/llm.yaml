@@ -1,0 +1,41 @@
+# Initial LLM configuration. Seeded into the database on first start only; afterwards the
+# database (edited through Settings > LLM providers in the UI or the admin API) is the source of truth.
+# Never put API keys here. Use `api_key_env` (name of an environment variable) or enter the key in the
+# Settings page, where it is stored encrypted with MARKETLENS_SECRET_KEY.
+
+default_provider: mock
+
+providers:
+  - id: mock
+    name: Mock LLM (demo)
+    type: mock
+    enabled: true
+    models: [mock-structured]
+
+  - id: local-vllm
+    name: Local vLLM
+    type: openai_compatible
+    base_url: http://vllm:8000/v1
+    api_key_env: VLLM_API_KEY
+    enabled: false
+    models: []
+
+  - id: ollama
+    name: Ollama
+    type: ollama
+    base_url: http://ollama:11434
+    enabled: false
+    models: []
+
+  - id: openrouter
+    name: OpenRouter
+    type: openai_compatible
+    base_url: https://openrouter.ai/api/v1
+    api_key_env: OPENROUTER_API_KEY
+    enabled: false
+    models: []
+
+# Task -> model routing. Every entry can be overridden in Settings > Agents.
+agent_routing:
+  technical_explanation: {provider: mock, model: mock-structured}
+  news_analysis: {provider: mock, model: mock-structured}

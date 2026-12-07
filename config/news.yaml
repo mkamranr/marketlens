@@ -1,0 +1,34 @@
+# News sources. Only sources listed here are ever fetched (allowlist).
+# trust_tier: primary (official/regulatory), secondary (established publishers), tertiary (community), demo.
+
+sources:
+  # Synthetic [DEMO] headlines for development. Disable in production.
+  - id: mock-news
+    type: mock
+    enabled: true
+    trust_tier: demo
+
+  # Official RSS/Atom feeds. Enable on internet-connected deployments.
+  - id: fed-press
+    type: rss
+    enabled: false
+    trust_tier: primary
+    url: https://www.federalreserve.gov/feeds/press_all.xml
+  - id: sec-press
+    type: rss
+    enabled: false
+    trust_tier: primary
+    url: https://www.sec.gov/news/pressreleases.rss
+
+  # Offline bundles: <dir>/news_bundle_YYYY_MM_DD_HH_MM.7z, each holding 1-3 parquet files.
+  # Directory can be overridden with the NEWS_BUNDLE_DIR environment variable.
+  - id: news-bundles
+    type: bundle
+    enabled: true
+    trust_tier: secondary
+    directory: ./data/news_bundles
+    # Bundle timestamps (published, collected_at) carry no timezone; interpret them as:
+    timezone: UTC
+
+# Re-sync news before a research run when the last sync is older than this.
+sync_max_age_minutes: 15

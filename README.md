@@ -6,9 +6,9 @@ AI-assisted, quantitative-first market research and decision-support platform. F
 [`MarketLens_Project_Specification.md`](MarketLens_Project_Specification.md). Plan, status and roadmap:
 [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
-> **Current status: Phase 0 + Phase 1 skeleton.** The only market-data provider is a deterministic **mock**
-> that generates **synthetic demo data** — it is not real market data, and the UI says so on every page.
-> No research agents, LLMs, forecasts or trading exist yet. This is research software, not investment advice.
+> **Current status: Phase 2** (LLM gateway, news, first agents, LangGraph research workflow).
+> The only market-data provider is still a deterministic **mock** that generates **synthetic demo data**;
+> the UI says so on every page. No forecasts, outlook labels or trading exist yet. Research software, not investment advice.
 
 ## What works
 
@@ -19,6 +19,17 @@ AI-assisted, quantitative-first market research and decision-support platform. F
 - Technical indicators computed in code: SMA, EMA, RSI, MACD, Bollinger, ATR, ADX, OBV, volatility, momentum, trend regime
 - React UI: overview dashboard, markets table, instrument detail with candlestick/volume chart, overlays and indicators
 - JSON structured logs with `x-request-id`, health endpoint, Alembic migrations, Docker Compose
+
+Phase 2:
+- **LLM gateway**: OpenAI-compatible (vLLM, OpenRouter, LM Studio…), Ollama and a mock backend. Providers, models and
+  per-agent routing are configured at runtime in **Settings**; API keys are encrypted at rest and never returned.
+  Every LLM response is validated against a typed schema, with retry and optional fallback provider.
+- **News**: allow-listed sources only (`config/news.yaml`): demo feed, official RSS/Atom feeds and offline
+  `.7z` bundles of parquet files. De-duplicated by canonical URL, linked to instruments by symbol/alias.
+- **Agents**: technical explanation (values come from code; invented numbers are rejected) and news analysis
+  (every claim must quote its source verbatim; unsupported claims are removed and reported).
+- **Research workflow (LangGraph)**: technical and news branches run in parallel, with checkpointing (runs resume
+  after a restart), live progress, failed agents shown as failed, partial reports, validation checks and evidence.
 
 ## Repository layout
 
@@ -77,6 +88,27 @@ docker compose --profile app up -d --build
 
 The backend container runs migrations and the (idempotent) seed on start.
 
+## Configure your LLM (Settings page)
+
+1. Set `ADMIN_API_TOKEN` and `MARKETLENS_SECRET_KEY` in `.env` and restart the backend.
+2. Open **Settings**, enter the admin token, click **Add provider**:
+   - vLLM / LM Studio / OpenRouter → type *OpenAI-compatible*, base URL like `http://your-server:8000/v1`
+   - Ollama → type *Ollama*, base URL like `http://your-server:11434`
+   - From inside Docker, an LLM on the same host is reachable at `http://host.docker.internal:<port>`.
+3. Press **Test**: the models the server reports are registered automatically.
+4. Under **Agents**, pick the provider and model for *technical analysis* and *news analysis*.
+
+Until then the **mock LLM** is used and every report says so.
+
+## News bundles
+
+Drop files named `news_bundle_YYYY_MM_DD_HH_MM.7z` (1–3 parquet files each, columns as in the RSS collector:
+`id, title, url, summary, content, published, collected_at, publisher_name, language, keywords, …`) into the bundle
+folder (`NEWS_BUNDLE_HOST_DIR` for Docker, `NEWS_BUNDLE_DIR` for local dev). They are imported on the next research run
+or via **Settings → News sources → Sync now**; each bundle is processed once. Timestamps without a timezone are read as
+UTC (`config/news.yaml`). Only a 1,500-character excerpt of each article is stored. Disable the `mock-news` demo source
+in `config/news.yaml` for production.
+
 ## Tests
 
 ```bash
@@ -96,11 +128,19 @@ cd apps/frontend && npm test && npm run typecheck && npm run build
 | GET | `/api/v1/instruments/{id}/technicals?timeframe=` | latest values, series for overlays, trend regime + methodology |
 | GET | `/api/v1/market/snapshot?asset_class=` | quotes + 30-session sparklines |
 | GET | `/api/v1/system/data-status` | provider list, latest bar, bar count, demo mode |
+| GET | `/api/v1/instruments/{id}/news` | linked articles with source, timestamps, trust tier |
+| POST | `/api/v1/research` | `{instrument_id, mode, horizons}`; optional `Idempotency-Key` header; returns 202 |
+| GET | `/api/v1/research`, `/research/{id}`, `/progress`, `/report`, `/agents`, `/evidence` | run status, live steps, report, evidence |
+| POST | `/api/v1/research/{id}/retry` | new run for a failed/partial run |
+| * | `/api/v1/admin/providers`, `/models`, `/agents`, `/news/*`, `/system/health`, `/audit-logs` | `Authorization: Bearer $ADMIN_API_TOKEN` |
 
-## Known limitations (Phase 1)
+## Known limitations
 
 - Mock data only; real provider adapters (Polygon, Tiingo, CoinGecko, …) are not implemented yet.
 - Daily bars only (weekly/monthly are resampled); no intraday data or VWAP.
 - Market calendar models weekends but not exchange holidays.
-- No authentication/RBAC yet: do not expose the stack to untrusted networks.
+- No user login/RBAC yet (Phase 5); only admin endpoints are protected (shared token). Do not expose the stack to
+  untrusted networks.
+- Research runs execute in the API process (background tasks), not a separate worker; one API worker is assumed.
+- No outlook label, forecasts, fundamentals, macro, risk or contrarian agents yet (Phases 3–4).
 - Docker Compose files have not been run on this development PC (no Docker); verify on the server.

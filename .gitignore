@@ -10,3 +10,5 @@ dist/
 *.tsbuildinfo
 *.parquet
 *.7z
+data/
+*.sqlite

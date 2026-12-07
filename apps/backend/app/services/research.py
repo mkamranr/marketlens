@@ -1,0 +1,143 @@
+"""Research runs: create, execute in the background, resume after restart, and read back."""
+
+import logging
+from datetime import datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.db.session import get_session_factory
+from app.graphs.checkpoint import open_checkpointer
+from app.graphs.research import GRAPH_VERSION, LABELS, STEPS, build_graph
+from app.models import AgentRun, EvidenceItem, Instrument, NewsArticle, ResearchRun
+
+log = logging.getLogger(__name__)
+
+HORIZONS = ("1d", "5d", "10d", "30d", "90d", "6m")
+MODES = ("quick", "standard")
+
+
+class ResearchError(ValueError):
+    pass
+
+
+def create_run(db: Session, instrument_id: str, mode: str, horizons: list[str], idempotency_key: str | None) -> tuple[ResearchRun, bool]:
+    """Returns (run, created). An existing run is returned for a repeated idempotency key."""
+    if idempotency_key:
+        existing = db.scalar(select(ResearchRun).where(ResearchRun.idempotency_key == idempotency_key))
+        if existing:
+            return existing, False
+    inst = db.get(Instrument, instrument_id)
+    if inst is None or not inst.active:
+        raise ResearchError("instrument not found")
+    if mode not in MODES:
+        raise ResearchError(f"mode must be one of {MODES}")
+    if bad := [h for h in horizons if h not in HORIZONS]:
+        raise ResearchError(f"unsupported horizons {bad}; allowed: {HORIZONS}")
+    run = ResearchRun(instrument_id=inst.id, mode=mode, horizons=list(dict.fromkeys(horizons)), status="queued",
+                      graph_version=GRAPH_VERSION, idempotency_key=idempotency_key, warnings=[])
+    db.add(run)
+    db.flush()
+    for name, _, _ in STEPS:
+        db.add(AgentRun(research_run_id=run.id, agent_name=name, status="pending"))
+    db.commit()
+    return run, True
+
+
+def execute_run(run_id: str) -> None:
+    """Run (or resume) the research graph. Safe to call from a background thread."""
+    factory = get_session_factory()
+    with factory() as db:
+        run = db.get(ResearchRun, run_id)
+        if run is None or run.status in ("completed", "partial", "failed"):
+            return
+        run.status = "running"
+        db.commit()
+        initial = {"run_id": run.id, "instrument_id": run.instrument_id, "mode": run.mode, "horizons": run.horizons,
+                   "agent_results": {}, "warnings": [], "missing_data": []}
+    config = {"configurable": {"thread_id": run_id}}
+    try:
+        with open_checkpointer() as saver:
+            graph = build_graph(saver)
+            snapshot = graph.get_state(config)
+            graph.invoke(None if snapshot.next else initial, config)
+    except Exception as e:
+        log.exception("research run crashed", extra={"extra_fields": {"run": run_id}})
+        with factory() as db:
+            run = db.get(ResearchRun, run_id)
+            run.status, run.completed_at = "failed", datetime.now(timezone.utc)
+            run.warnings = [*(run.warnings or []), f"Run crashed: {type(e).__name__}: {e}"]
+            db.commit()
+        return
+    with factory() as db:  # graph ended without writing a report (e.g. report step failed)
+        run = db.get(ResearchRun, run_id)
+        if run.status == "running":
+            run.status, run.completed_at = "failed", datetime.now(timezone.utc)
+            db.commit()
+
+
+def resume_interrupted() -> list[str]:
+    """Re-run any research left queued/running by a restart; completed steps are reused from checkpoints."""
+    with get_session_factory()() as db:
+        ids = list(db.scalars(select(ResearchRun.id).where(ResearchRun.status.in_(("queued", "running")))))
+        for rid in ids:
+            db.get(ResearchRun, rid).status = "queued"
+        db.commit()
+    for rid in ids:
+        execute_run(rid)
+    return ids
+
+
+def retry(db: Session, run_id: str) -> ResearchRun:
+    old = db.get(ResearchRun, run_id)
+    if old is None:
+        raise ResearchError("run not found")
+    if old.status not in ("failed", "partial"):
+        raise ResearchError("only failed or partial runs can be retried")
+    run, _ = create_run(db, old.instrument_id, old.mode, old.horizons, None)
+    return run
+
+
+def progress(db: Session, run: ResearchRun) -> dict:
+    rows = {r.agent_name: r for r in db.scalars(select(AgentRun).where(AgentRun.research_run_id == run.id))}
+    steps = []
+    for name, label, _ in STEPS:
+        r = rows.get(name)
+        duration = None
+        if r and r.started_at:
+            end = r.completed_at or datetime.now(timezone.utc)
+            duration = round((end - r.started_at).total_seconds(), 2)
+        steps.append({"name": name, "label": label, "status": r.status if r else "pending",
+                      "started_at": r.started_at if r else None, "completed_at": r.completed_at if r else None,
+                      "duration_s": duration, "warnings": (r.warnings if r else []) or [],
+                      "error": r.error_details if r else None,
+                      "provider_id": r.provider_id if r else None, "model": r.model_id if r else None})
+    return {"run_id": run.id, "status": run.status, "steps": steps}
+
+
+def agents(db: Session, run_id: str) -> list[AgentRun]:
+    rows = db.scalars(select(AgentRun).where(AgentRun.research_run_id == run_id)).all()
+    order = {name: i for i, (name, _, _) in enumerate(STEPS)}
+    return sorted(rows, key=lambda r: order.get(r.agent_name, 99))
+
+
+def evidence(db: Session, run_id: str) -> list[dict]:
+    rows = db.execute(select(EvidenceItem, NewsArticle)
+                      .outerjoin(NewsArticle, NewsArticle.id == EvidenceItem.source_id)
+                      .where(EvidenceItem.research_run_id == run_id)
+                      .order_by(EvidenceItem.created_at)).all()
+    return [{"id": e.id, "agent": e.agent_name, "agent_label": LABELS.get(e.agent_name, e.agent_name),
+             "source_type": e.source_type, "source_id": e.source_id, "claim": e.claim, "sentiment": e.sentiment,
+             "materiality": e.materiality, "impact_horizon": e.impact_horizon, "confidence": e.confidence,
+             "supporting_excerpt": e.supporting_excerpt,
+             "source": None if a is None else {"title": a.title, "publisher": a.publisher, "url": a.url,
+                                               "published_at": a.published_at, "retrieved_at": a.retrieved_at,
+                                               "trust_tier": a.trust_tier}}
+            for e, a in rows]
+
+
+def list_runs(db: Session, instrument_id: str | None, limit: int) -> list[tuple[ResearchRun, Instrument]]:
+    stmt = select(ResearchRun, Instrument).join(Instrument, Instrument.id == ResearchRun.instrument_id)
+    if instrument_id:
+        stmt = stmt.where(ResearchRun.instrument_id == instrument_id)
+    return list(db.execute(stmt.order_by(ResearchRun.started_at.desc()).limit(limit)).all())

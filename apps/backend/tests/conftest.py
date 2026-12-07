@@ -4,6 +4,9 @@ import pytest
 
 # Must be set before app modules read settings. Tests never touch external services.
 os.environ["REDIS_URL"] = ""
+os.environ["ADMIN_API_TOKEN"] = "test-admin-token"
+os.environ["MARKETLENS_SECRET_KEY"] = "test-secret-key"
+ADMIN = {"Authorization": "Bearer test-admin-token"}
 
 
 @pytest.fixture(scope="session")
@@ -12,8 +15,9 @@ def db_url(tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
-def client(db_url):
+def client(db_url, tmp_path_factory):
     os.environ["DATABASE_URL"] = db_url
+    os.environ["NEWS_BUNDLE_DIR"] = str(tmp_path_factory.mktemp("bundles"))
     from app.core.cache import get_cache
     from app.core.config import get_settings
     from app.db.session import Base, get_engine, get_session_factory
@@ -42,3 +46,11 @@ def instrument_id(client):
         res = client.get("/api/v1/instruments/search", params={"q": symbol}).json()
         return next(i["id"] for i in res if i["symbol"] == symbol)
     return lookup
+
+
+@pytest.fixture
+def db(client):
+    from app.db.session import get_session_factory
+
+    with get_session_factory()() as session:
+        yield session

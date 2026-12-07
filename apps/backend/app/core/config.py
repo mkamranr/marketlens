@@ -15,6 +15,11 @@ class Settings(BaseSettings):
     cors_origins: list[str] = ["http://localhost:5173"]
     log_level: str = "INFO"
     quote_cache_seconds: int = 30
+    # Bearer token for /api/v1/admin/*. Admin endpoints are disabled while unset.
+    admin_api_token: str | None = None
+    # Key used to encrypt LLM API keys entered in the UI. Required to store such keys.
+    marketlens_secret_key: str | None = None
+    news_bundle_dir: Path | None = None
 
 
 @lru_cache

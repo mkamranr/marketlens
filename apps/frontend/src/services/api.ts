@@ -111,3 +111,230 @@ export const api = {
   snapshot: (asset_class?: AssetClass[]) => get<SnapshotItem[]>("/market/snapshot", { asset_class }),
   dataStatus: () => get<DataStatus>("/system/data-status"),
 };
+
+// ---------------------------------------------------------------- research
+
+export type RunStatus = "queued" | "running" | "completed" | "partial" | "failed";
+export type StepStatus = "pending" | "running" | "completed" | "failed" | "skipped";
+
+export interface ResearchRun {
+  id: string;
+  instrument_id: string;
+  symbol: string | null;
+  mode: string;
+  horizons: string[];
+  status: RunStatus;
+  started_at: string;
+  completed_at: string | null;
+  graph_version: string;
+  warnings: string[];
+}
+
+export interface Progress {
+  run_id: string;
+  status: RunStatus;
+  steps: {
+    name: string;
+    label: string;
+    status: StepStatus;
+    started_at: string | null;
+    completed_at: string | null;
+    duration_s: number | null;
+    warnings: string[];
+    error: string | null;
+    provider_id: string | null;
+    model: string | null;
+  }[];
+}
+
+export interface IndicatorObservation {
+  indicator: string;
+  value: number;
+  interpretation: string;
+  stance: "bullish" | "bearish" | "neutral";
+  reason?: string;
+}
+
+export interface NewsCitation {
+  id: string;
+  title: string;
+  publisher: string | null;
+  url: string | null;
+  published_at: string | null;
+  trust_tier: string;
+  relevance_score: number;
+  relation_type: string;
+  text: string;
+}
+
+export interface NewsItemAssessment {
+  article_id: string;
+  relevant: boolean;
+  topic: string;
+  event_type: string;
+  impact: "positive" | "negative" | "mixed" | "uncertain";
+  materiality: "low" | "medium" | "high";
+  impact_horizon: string;
+  confirmed_fact: boolean;
+  priced_in: string;
+  claims: { claim: string; supporting_excerpt: string }[];
+  unsupported_claims: { claim: string; supporting_excerpt: string }[];
+}
+
+export interface Report {
+  run_id: string;
+  status: RunStatus;
+  generated_at: string;
+  graph_version: string;
+  mode: string;
+  horizons: string[];
+  disclaimer: string;
+  instrument: { id: string; symbol: string; name: string; asset_class: string; currency: string };
+  snapshot: Quote | null;
+  technical: {
+    status: StepStatus;
+    provider_id: string | null;
+    model: string | null;
+    calculated?: { as_of: string | null; trend: string; trend_methodology: string; indicators: Record<string, number>; freshness_status: string };
+    explanation?: {
+      summary: string;
+      observations: IndicatorObservation[];
+      limitations: string[];
+      rejected_observations: IndicatorObservation[];
+      unverified_numbers: string[];
+    } | null;
+  };
+  news: {
+    status: StepStatus;
+    provider_id: string | null;
+    model: string | null;
+    articles?: NewsCitation[];
+    analysis?: { overall_summary: string; items: NewsItemAssessment[] } | null;
+  };
+  evidence_summary: { total: number; by_sentiment: Record<string, number> };
+  validation: { passed: boolean; checks: { check: string; ok: boolean; detail: string }[] };
+  missing_data: string[];
+  warnings: string[];
+  agents: Record<string, StepStatus>;
+  methodology: string[];
+}
+
+export interface NewsArticle {
+  id: string;
+  title: string;
+  url: string | null;
+  publisher: string | null;
+  published_at: string | null;
+  retrieved_at: string;
+  summary: string | null;
+  trust_tier: string;
+  source_id: string;
+  relevance_score: number;
+  relation_type: string;
+}
+
+async function send<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
+  const res = await fetch(`/api/v1${path}`, {
+    method,
+    headers: { "Content-Type": "application/json", ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const detail = await res.json().then((j) => j.detail, () => res.statusText);
+    throw new Error(typeof detail === "string" ? detail : `${res.status} ${JSON.stringify(detail)}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+// crypto.randomUUID only exists in secure contexts (https/localhost); plain-http deployments need a fallback.
+const requestKey = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
+export const research = {
+  start: (instrument_id: string, mode: string, horizons: string[]) =>
+    send<ResearchRun>("POST", "/research", { instrument_id, mode, horizons }, { "Idempotency-Key": requestKey() }),
+  list: (instrument_id?: string, limit = "20") => get<ResearchRun[]>("/research", { instrument_id, limit }),
+  get: (id: string) => get<ResearchRun>(`/research/${id}`),
+  progress: (id: string) => get<Progress>(`/research/${id}/progress`),
+  report: (id: string) => get<Report>(`/research/${id}/report`),
+  retry: (id: string) => send<ResearchRun>("POST", `/research/${id}/retry`),
+  news: (instrumentId: string) => get<NewsArticle[]>(`/instruments/${instrumentId}/news`),
+};
+
+// ---------------------------------------------------------------- admin
+
+export interface LLMProvider {
+  id: string;
+  name: string;
+  provider_type: "openai_compatible" | "ollama" | "mock";
+  base_url: string | null;
+  enabled: boolean;
+  configuration: { timeout_s?: number; max_retries?: number };
+  credential_reference: string | null;
+  has_api_key: boolean;
+  api_key_source: "encrypted" | "env" | null;
+  models: { id: string; model_name: string; enabled: boolean }[];
+  updated_at: string;
+}
+
+export interface AgentConfig {
+  name: string;
+  label: string;
+  task: string;
+  enabled: boolean;
+  provider: string | null;
+  model: string | null;
+  fallback: { provider: string; model: string } | null;
+}
+
+export interface NewsSourceStatus {
+  id: string;
+  type: string;
+  enabled: boolean;
+  trust_tier: string;
+  url?: string | null;
+  directory?: string;
+  last: { status: string; added: number; last_sync: string; error?: string; notes?: string[] } | null;
+  bundles?: { name: string; status: string; articles_added: number | null; detail: string | null }[];
+}
+
+export interface AuditEntry {
+  id: number;
+  actor: string;
+  action: string;
+  resource_type: string;
+  resource_id: string | null;
+  metadata: Record<string, unknown>;
+  at: string;
+}
+
+export interface SystemHealth {
+  checked_at: string;
+  database: boolean;
+  cache: { backend: string; ok: boolean };
+  recent_agent_failures: { research_run_id: string; agent: string; error: string; at: string }[];
+}
+
+const TOKEN_KEY = "marketlens.adminToken";
+export const adminToken = {
+  get: () => sessionStorage.getItem(TOKEN_KEY) ?? "",
+  set: (t: string) => (t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY)),
+};
+
+function adminSend<T>(method: string, path: string, body?: unknown) {
+  return send<T>(method, `/admin${path}`, body, { Authorization: `Bearer ${adminToken.get()}` });
+}
+
+export const admin = {
+  providers: () => adminSend<LLMProvider[]>("GET", "/providers"),
+  createProvider: (body: Record<string, unknown>) => adminSend<LLMProvider>("POST", "/providers", body),
+  updateProvider: (id: string, body: Record<string, unknown>) => adminSend<LLMProvider>("PATCH", `/providers/${id}`, body),
+  testProvider: (id: string) =>
+    adminSend<{ ok: boolean; error: string | null; models: string[]; latency_ms: number }>("POST", `/providers/${id}/test`),
+  addModel: (provider_id: string, model_name: string) => adminSend("POST", "/models", { provider_id, model_name }),
+  agents: () => adminSend<AgentConfig[]>("GET", "/agents"),
+  updateAgent: (name: string, body: Partial<AgentConfig>) => adminSend<AgentConfig>("PATCH", `/agents/${name}`, body),
+  newsSources: () => adminSend<NewsSourceStatus[]>("GET", "/news/sources"),
+  syncNews: () => adminSend<Record<string, unknown>>("POST", "/news/sync"),
+  health: () => adminSend<SystemHealth>("GET", "/system/health"),
+  auditLogs: () => adminSend<AuditEntry[]>("GET", "/audit-logs?limit=50"),
+};

@@ -70,3 +70,152 @@ class MarketQuote(Base):
     retrieved_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     provider_id: Mapped[str] = mapped_column(String(64))
     freshness_status: Mapped[str] = mapped_column(String(16))
+
+
+# ---------------------------------------------------------------- Phase 2: LLM gateway
+
+class LLMProvider(Base):
+    __tablename__ = "llm_providers"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    provider_type: Mapped[str] = mapped_column(String(32))  # openai_compatible | ollama | mock
+    base_url: Mapped[str | None] = mapped_column(String(500))
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    configuration_json: Mapped[dict] = mapped_column(JSON, default=dict)  # timeout_s, max_retries
+    # Name of an environment variable holding the API key, if any.
+    credential_reference: Mapped[str | None] = mapped_column(String(128))
+    # Fernet-encrypted API key entered through the UI. Never returned by the API.
+    encrypted_api_key: Mapped[str | None] = mapped_column(String(2000))
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class LLMModel(Base):
+    __tablename__ = "llm_models"
+    __table_args__ = (Index("ix_llm_models_provider_model", "provider_id", "model_name", unique=True),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    provider_id: Mapped[str] = mapped_column(ForeignKey("llm_providers.id", ondelete="CASCADE"))
+    model_name: Mapped[str] = mapped_column(String(200))
+    context_window: Mapped[int | None] = mapped_column()
+    capabilities_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    actor_id: Mapped[str] = mapped_column(String(100))
+    action: Mapped[str] = mapped_column(String(100))
+    resource_type: Mapped[str] = mapped_column(String(50))
+    resource_id: Mapped[str | None] = mapped_column(String(100))
+    meta: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
+# ---------------------------------------------------------------- Phase 2: news
+
+class NewsArticle(Base):
+    __tablename__ = "news_articles"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    source_id: Mapped[str] = mapped_column(String(64), index=True)  # configured news source (config/news.yaml)
+    external_id: Mapped[str | None] = mapped_column(String(200))
+    title: Mapped[str] = mapped_column(String(1000))
+    url: Mapped[str | None] = mapped_column(String(2000))
+    canonical_url: Mapped[str | None] = mapped_column(String(2000))
+    publisher: Mapped[str | None] = mapped_column(String(200))
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
+    retrieved_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    language: Mapped[str | None] = mapped_column(String(16))
+    content_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    summary: Mapped[str | None] = mapped_column(String(4000))
+    # Permitted excerpt only; full article text is not retained (spec 12.2).
+    excerpt: Mapped[str | None] = mapped_column(String(4000))
+    trust_tier: Mapped[str] = mapped_column(String(16))  # primary | secondary | tertiary | demo
+    license_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
+    meta: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
+
+
+class NewsInstrumentLink(Base):
+    __tablename__ = "news_instrument_links"
+
+    news_id: Mapped[str] = mapped_column(ForeignKey("news_articles.id", ondelete="CASCADE"), primary_key=True)
+    instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"), primary_key=True,
+                                               index=True)
+    relevance_score: Mapped[float] = mapped_column(Float)
+    relation_type: Mapped[str] = mapped_column(String(32))  # title_mention | body_mention | provider_tag
+
+
+class IngestedFile(Base):
+    """Bundles already processed, so they are not re-read on every sync."""
+
+    __tablename__ = "ingested_files"
+
+    name: Mapped[str] = mapped_column(String(300), primary_key=True)
+    source_id: Mapped[str] = mapped_column(String(64))
+    processed_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    articles_added: Mapped[int] = mapped_column(default=0)
+    status: Mapped[str] = mapped_column(String(16))  # ok | error
+    detail: Mapped[str | None] = mapped_column(String(2000))
+
+
+# ---------------------------------------------------------------- Phase 2: research runs
+
+class ResearchRun(Base):
+    __tablename__ = "research_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id"), index=True)
+    mode: Mapped[str] = mapped_column(String(16))
+    horizons: Mapped[list] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(String(16))  # queued | running | completed | partial | failed
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    graph_version: Mapped[str] = mapped_column(String(32))
+    final_report_json: Mapped[dict | None] = mapped_column(JSON)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+    idempotency_key: Mapped[str | None] = mapped_column(String(100), unique=True)
+
+
+class AgentRun(Base):
+    __tablename__ = "agent_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    research_run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
+    agent_name: Mapped[str] = mapped_column(String(64))
+    status: Mapped[str] = mapped_column(String(16))  # pending | running | completed | failed | skipped
+    started_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    model_id: Mapped[str | None] = mapped_column(String(200))
+    provider_id: Mapped[str | None] = mapped_column(String(64))
+    output_json: Mapped[dict | None] = mapped_column(JSON)
+    error_details: Mapped[str | None] = mapped_column(String(4000))
+    token_usage: Mapped[dict] = mapped_column(JSON, default=dict)
+    warnings: Mapped[list] = mapped_column(JSON, default=list)
+
+
+class EvidenceItem(Base):
+    __tablename__ = "evidence_items"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    research_run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
+    agent_name: Mapped[str] = mapped_column(String(64))
+    source_type: Mapped[str] = mapped_column(String(32))  # news | calculation
+    source_id: Mapped[str | None] = mapped_column(String(100))
+    claim: Mapped[str] = mapped_column(String(2000))
+    sentiment: Mapped[str | None] = mapped_column(String(16))
+    materiality: Mapped[str | None] = mapped_column(String(16))
+    impact_horizon: Mapped[str | None] = mapped_column(String(16))
+    confidence: Mapped[str | None] = mapped_column(String(16))
+    supporting_excerpt: Mapped[str | None] = mapped_column(String(2000))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

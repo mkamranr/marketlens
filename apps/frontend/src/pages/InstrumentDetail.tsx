@@ -1,10 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { OVERLAY_COLORS, PriceChart, type Overlay } from "../components/Charts";
+import { RunStatusBadge } from "../components/research";
 import { Card, Change, ErrorState, FreshnessBadge, InfoTip, Loading, Planned, Segmented } from "../components/ui";
 import { daysAgoIso, formatCompact, formatNumber, formatPct, formatPrice, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
-import { api, type Instrument, type Quote, type Timeframe } from "../services/api";
+import { api, research, type Instrument, type Quote, type Timeframe } from "../services/api";
 
 type Range = "3M" | "6M" | "1Y" | "5Y" | "ALL";
 const RANGE_DAYS: Record<Range, number | null> = { "3M": 92, "6M": 183, "1Y": 366, "5Y": 1827, ALL: null };
@@ -151,11 +152,55 @@ export function InstrumentDetail() {
         <div className="space-y-6">
           <Card title="Forecast"><Planned title="Horizon forecasts & distribution" phase="Phase 3">
             Code-based models with prediction intervals, model version and out-of-sample calibration.</Planned></Card>
-          <Card title="Research outlook"><Planned title="Bullish & bearish evidence, risks" phase="Phase 4">
-            Source-backed research with invalidation conditions and stated uncertainty.</Planned></Card>
-          <Card title="News & events"><Planned title="News timeline & event calendar" phase="Phase 2" /></Card>
+          <ResearchCard instrumentId={id} />
         </div>
       </div>
+      <NewsCard instrumentId={id} />
     </div>
+  );
+}
+
+function ResearchCard({ instrumentId }: { instrumentId: string }) {
+  const runs = useQuery({ queryKey: ["runs", instrumentId], queryFn: () => research.list(instrumentId, "5") });
+  return (
+    <Card title="Research" actions={
+      <Link to={`/research?instrument=${instrumentId}`} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white">Run research</Link>}>
+      {runs.isLoading ? <Loading /> : runs.data?.length ? (
+        <ul className="space-y-2 text-sm">
+          {runs.data.map((r) => (
+            <li key={r.id} className="flex items-center justify-between gap-2">
+              <Link to={`/research/${r.id}`} className="hover:underline">{formatUtc(r.started_at)}</Link>
+              <RunStatusBadge status={r.status} />
+            </li>
+          ))}
+        </ul>
+      ) : <p className="text-sm text-ink-400">No research runs for this instrument yet.</p>}
+      <p className="mt-3 text-xs text-ink-400">Outlook labels and bullish/bearish evidence synthesis arrive in Phase 4.</p>
+    </Card>
+  );
+}
+
+function NewsCard({ instrumentId }: { instrumentId: string }) {
+  const news = useQuery({ queryKey: ["news", instrumentId], queryFn: () => research.news(instrumentId) });
+  return (
+    <Card title="News (last 30 days)">
+      {news.isLoading ? <Loading /> : news.error ? <ErrorState error={news.error} /> : news.data!.length === 0 ? (
+        <p className="text-sm text-ink-400">No linked news. News is collected from configured sources when research runs or when an admin syncs.</p>
+      ) : (
+        <ul className="divide-y divide-ink-700">
+          {news.data!.map((a) => (
+            <li key={a.id} className="py-2.5">
+              <p className="text-sm font-medium">
+                {a.url ? <a href={a.url} target="_blank" rel="noopener noreferrer" className="hover:underline">{a.title}</a> : a.title}
+              </p>
+              <p className="mt-0.5 text-xs text-ink-400">
+                {a.publisher ?? "Unknown publisher"} · {formatUtc(a.published_at)} · tier: {a.trust_tier} ·
+                match: {a.relation_type.replace("_", " ")}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   );
 }

@@ -1,4 +1,4 @@
-"""Seed providers and instruments from config/, then backfill daily history.
+"""Seed providers, instruments and initial LLM config from config/, then backfill daily history.
 
 Usage: python -m app.scripts.seed   (idempotent)
 """
@@ -14,6 +14,7 @@ from app.core.logging import configure_logging
 from app.db.session import get_session_factory
 from app.models import DataProvider, Instrument
 from app.providers.registry import load_provider_config
+from app.services.llm_config import seed_llm
 from app.services.market_data import ensure_history
 
 log = logging.getLogger("marketlens.seed")
@@ -39,9 +40,10 @@ def seed(db: Session, backfill: bool = True) -> None:
         inst.timezone = e["timezone"]
         inst.sector = e.get("sector")
         inst.industry = e.get("industry")
-        inst.meta = {"mock": e["mock"]} if "mock" in e else {}
+        inst.meta = {"aliases": e.get("aliases", []), **({"mock": e["mock"]} if "mock" in e else {})}
         inst.active = True
     db.commit()
+    seed_llm(db)
 
     if backfill:
         for inst in db.scalars(select(Instrument)):
