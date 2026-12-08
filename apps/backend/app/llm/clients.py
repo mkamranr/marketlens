@@ -21,6 +21,13 @@ class RetryableLLMError(LLMError):
     pass
 
 
+def _transport_error(e: httpx.TransportError, timeout: float) -> LLMError:
+    # A read timeout means the model is still generating: retrying repeats the same slow generation, so give up.
+    if isinstance(e, httpx.ReadTimeout):
+        return LLMError(f"no response within {timeout:.0f} s (raise the provider timeout, or turn thinking off)")
+    return RetryableLLMError(f"connection failed: {type(e).__name__}")
+
+
 @dataclass
 class LLMResult:
     text: str
@@ -43,20 +50,24 @@ def _raise_for_status(r: httpx.Response) -> None:
 
 
 class OpenAICompatibleClient:
-    def __init__(self, base_url: str, api_key: str | None = None, transport: httpx.BaseTransport | None = None):
+    def __init__(self, base_url: str, api_key: str | None = None, transport: httpx.BaseTransport | None = None,
+                 thinking: bool | None = None):
         headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
         self._http = httpx.Client(base_url=base_url.rstrip("/") + "/", headers=headers, transport=transport)
+        self.thinking = thinking  # None = model default
 
     def _post(self, body: dict, timeout: float) -> httpx.Response:
         try:
             return self._http.post("chat/completions", json=body, timeout=timeout)
         except httpx.TransportError as e:
-            raise RetryableLLMError(f"connection failed: {type(e).__name__}") from e
+            raise _transport_error(e, timeout) from e
 
     def chat(self, model: str, messages: list[dict], schema: dict, timeout: float) -> LLMResult:
         body = {"model": model, "messages": messages, "temperature": 0,
                 "response_format": {"type": "json_schema",
                                     "json_schema": {"name": schema.get("title", "output"), "schema": schema}}}
+        if self.thinking is not None:  # vLLM / SGLang chat templates of hybrid reasoning models (e.g. Qwen3)
+            body["chat_template_kwargs"] = {"enable_thinking": self.thinking}
         start = time.perf_counter()
         r = self._post(body, timeout)
         if r.status_code == 400:  # server without json_schema support: fall back to plain JSON mode
@@ -82,16 +93,19 @@ class OpenAICompatibleClient:
 
 
 class OllamaClient:
-    def __init__(self, base_url: str, transport: httpx.BaseTransport | None = None):
+    def __init__(self, base_url: str, transport: httpx.BaseTransport | None = None, thinking: bool | None = None):
         self._http = httpx.Client(base_url=base_url.rstrip("/") + "/", transport=transport)
+        self.thinking = thinking  # None = model default
 
     def chat(self, model: str, messages: list[dict], schema: dict, timeout: float) -> LLMResult:
         body = {"model": model, "messages": messages, "stream": False, "format": schema, "options": {"temperature": 0}}
+        if self.thinking is not None:
+            body["think"] = self.thinking
         start = time.perf_counter()
         try:
             r = self._http.post("api/chat", json=body, timeout=timeout)
         except httpx.TransportError as e:
-            raise RetryableLLMError(f"connection failed: {type(e).__name__}") from e
+            raise _transport_error(e, timeout) from e
         _raise_for_status(r)
         data = r.json()
         return LLMResult(text=(data.get("message") or {}).get("content", ""), model=data.get("model", model),

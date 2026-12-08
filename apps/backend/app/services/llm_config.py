@@ -77,7 +77,8 @@ def _apply(p: LLMProvider, data: dict) -> list[str]:
             setattr(p, field, data[field])
             changed.append(field)
     if "configuration" in data:
-        p.configuration_json = {k: v for k, v in (data["configuration"] or {}).items() if k in ("timeout_s", "max_retries")}
+        p.configuration_json = {k: v for k, v in (data["configuration"] or {}).items()
+                                if k in ("timeout_s", "max_retries", "thinking", "max_concurrent")}
         changed.append("configuration")
     if "api_key" in data:
         p.encrypted_api_key = secrets.encrypt(data["api_key"]) if data["api_key"] else None

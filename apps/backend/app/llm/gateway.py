@@ -6,6 +6,7 @@ Routing lives in system_settings["agent_routing"], editable from the Settings pa
 
 import json
 import logging
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import TypeVar
@@ -38,16 +39,35 @@ class StructuredResult:
     latency_ms: int = 0
 
 
+THINKING = {"on": True, "off": False}  # "default" (or unset) sends nothing and leaves the model's default
+
+
 def build_client(p: LLMProvider, transport: httpx.BaseTransport | None = None) -> LLMClient:
     if p.provider_type == "mock":
         return MockLLMClient()
     if not p.base_url:
         raise LLMError(f"provider '{p.id}' has no base URL")
+    thinking = THINKING.get((p.configuration_json or {}).get("thinking"))
     if p.provider_type == "openai_compatible":
-        return OpenAICompatibleClient(p.base_url, resolve_api_key(p.encrypted_api_key, p.credential_reference), transport)
+        return OpenAICompatibleClient(p.base_url, resolve_api_key(p.encrypted_api_key, p.credential_reference), transport,
+                                      thinking)
     if p.provider_type == "ollama":
-        return OllamaClient(p.base_url, transport)
+        return OllamaClient(p.base_url, transport, thinking)
     raise LLMError(f"unknown provider type '{p.provider_type}'")
+
+
+_slots: dict[str, tuple[int, threading.BoundedSemaphore]] = {}
+_slots_lock = threading.Lock()
+
+
+def _slot(provider_id: str, limit: int) -> threading.BoundedSemaphore | None:
+    """Per-provider cap on simultaneous requests (0 = unlimited), shared by all research runs in this process."""
+    if limit <= 0:
+        return None
+    with _slots_lock:
+        if provider_id not in _slots or _slots[provider_id][0] != limit:
+            _slots[provider_id] = (limit, threading.BoundedSemaphore(limit))
+        return _slots[provider_id][1]
 
 
 def get_routing(db: Session) -> dict:
@@ -107,9 +127,14 @@ class LLMGateway:
         ]
         usage = {"prompt_tokens": 0, "completion_tokens": 0}
         last_error = "unknown error"
+        slot = _slot(provider.id, int(cfg.get("max_concurrent") or 0))
         for attempt in range(1, max_retries + 2):
             try:
-                res = client.chat(model, messages, json_schema, timeout)
+                if slot:  # waiting for a free slot does not count against the request timeout
+                    with slot:
+                        res = client.chat(model, messages, json_schema, timeout)
+                else:
+                    res = client.chat(model, messages, json_schema, timeout)
             except RetryableLLMError as e:
                 last_error = str(e)
                 time.sleep(min(2 ** (attempt - 1), 8) if provider.provider_type != "mock" else 0)

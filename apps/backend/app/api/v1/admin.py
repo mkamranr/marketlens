@@ -38,6 +38,8 @@ ProviderType = Literal["openai_compatible", "ollama", "mock"]
 class ProviderConfig(BaseModel):
     timeout_s: float | None = Field(None, gt=0, le=600)
     max_retries: int | None = Field(None, ge=0, le=5)
+    thinking: Literal["default", "on", "off"] | None = None  # reasoning models: model default / force on / off
+    max_concurrent: int | None = Field(None, ge=0, le=32)  # simultaneous requests to this provider; 0 = unlimited
 
 
 class ProviderCreate(BaseModel):

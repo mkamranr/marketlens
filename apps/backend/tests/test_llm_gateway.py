@@ -119,3 +119,90 @@ def test_ollama_client_sends_schema_as_format():
         "llama", [{"role": "user", "content": "x"}], {"type": "object"}, 5)
     assert seen["format"] == {"type": "object"} and seen["stream"] is False
     assert res.text == '{"a": 1}' and res.usage == {"prompt_tokens": 7, "completion_tokens": 3}
+
+
+def _configure(db, pid, **cfg):
+    p = db.get(LLMProvider, pid)
+    p.configuration_json = {**p.configuration_json, **cfg}
+    db.commit()
+
+
+def test_thinking_switch_is_sent_only_when_set(db):
+    bodies = []
+
+    def handler(req):
+        bodies.append(json.loads(req.content))
+        return _chat('{"verdict": "ok", "score": 1}')
+
+    _provider(db, "t-think")
+    _route(db, "t6", "t-think", "m1")
+    gw = LLMGateway(db, httpx.MockTransport(handler))
+    gw.structured("t6", "s", "u", Answer)
+    _configure(db, "t-think", thinking="off")
+    gw.structured("t6", "s", "u", Answer)
+    _configure(db, "t-think", thinking="on")
+    gw.structured("t6", "s", "u", Answer)
+    assert "chat_template_kwargs" not in bodies[0]
+    assert [b["chat_template_kwargs"] for b in bodies[1:]] == [{"enable_thinking": False}, {"enable_thinking": True}]
+
+    seen = {}
+    OllamaClient("http://ollama.test", httpx.MockTransport(lambda r: seen.update(json.loads(r.content)) or httpx.Response(
+        200, json={"message": {"content": "{}"}})), thinking=False).chat("m", [{"role": "user", "content": "x"}], {}, 5)
+    assert seen["think"] is False
+
+
+def test_read_timeout_is_not_retried(db):
+    calls = []
+
+    def handler(req):
+        calls.append(req)
+        raise httpx.ReadTimeout("slow", request=req)
+
+    _provider(db, "t-slow", max_retries=2)
+    _route(db, "t7", "t-slow", "m1")
+    with pytest.raises(LLMError, match="no response within 5 s"):
+        LLMGateway(db, httpx.MockTransport(handler)).structured("t7", "s", "u", Answer)
+    assert len(calls) == 1
+
+
+def test_max_concurrent_caps_simultaneous_requests(db):
+    import threading
+    import time
+
+    from app.db.session import get_session_factory
+
+    active, peak, lock = [0], [0], threading.Lock()
+
+    def handler(req):
+        with lock:
+            active[0] += 1
+            peak[0] = max(peak[0], active[0])
+        time.sleep(0.05)
+        with lock:
+            active[0] -= 1
+        return _chat('{"verdict": "ok", "score": 1}')
+
+    _provider(db, "t-gpu")
+    _configure(db, "t-gpu", max_concurrent=1)
+    _route(db, "t8", "t-gpu", "m1")
+
+    def call():
+        with get_session_factory()() as s:
+            LLMGateway(s, httpx.MockTransport(handler)).structured("t8", "s", "u", Answer)
+
+    threads = [threading.Thread(target=call) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert peak[0] == 1
+
+
+def test_provider_config_validation(client):
+    admin = {"Authorization": "Bearer test-admin-token"}
+    ok = client.patch("/api/v1/admin/providers/mock", headers=admin,
+                      json={"configuration": {"timeout_s": 300, "thinking": "off", "max_concurrent": 2, "junk": 1}})
+    assert ok.status_code == 200 and ok.json()["configuration"] == {"timeout_s": 300, "thinking": "off", "max_concurrent": 2}
+    assert client.patch("/api/v1/admin/providers/mock", headers=admin,
+                        json={"configuration": {"thinking": "maybe"}}).status_code == 422
+    client.patch("/api/v1/admin/providers/mock", headers=admin, json={"configuration": {}})

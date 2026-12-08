@@ -467,7 +467,7 @@ export interface LLMProvider {
   provider_type: "openai_compatible" | "ollama" | "mock";
   base_url: string | null;
   enabled: boolean;
-  configuration: { timeout_s?: number; max_retries?: number };
+  configuration: { timeout_s?: number; max_retries?: number; thinking?: "default" | "on" | "off"; max_concurrent?: number };
   credential_reference: string | null;
   has_api_key: boolean;
   api_key_source: "encrypted" | "env" | null;

@@ -36,12 +36,15 @@ function ProviderForm({ existing, onDone }: { existing?: LLMProvider; onDone: ()
     id: existing?.id ?? "", name: existing?.name ?? "", provider_type: existing?.provider_type ?? "openai_compatible",
     base_url: existing?.base_url ?? "", api_key: "", enabled: existing?.enabled ?? true,
     timeout_s: String(existing?.configuration.timeout_s ?? 120),
+    thinking: existing?.configuration.thinking ?? "default",
+    max_concurrent: String(existing?.configuration.max_concurrent ?? 0),
   });
   const save = useMutation({
     mutationFn: () => {
       const body: Record<string, unknown> = {
         name: form.name || form.id, base_url: form.base_url || null, enabled: form.enabled,
-        configuration: { timeout_s: Number(form.timeout_s) || 120 },
+        configuration: { timeout_s: Number(form.timeout_s) || 120, thinking: form.thinking,
+          max_concurrent: Number(form.max_concurrent) || 0 },
       };
       if (form.api_key) body.api_key = form.api_key;
       return existing ? admin.updateProvider(existing.id, body)
@@ -75,6 +78,18 @@ function ProviderForm({ existing, onDone }: { existing?: LLMProvider; onDone: ()
           placeholder="optional" /></label>
       <label className="text-sm"><span className="mb-1 block text-ink-300">Timeout (seconds)</span>
         <input type="number" min={1} max={600} value={form.timeout_s} onChange={set("timeout_s")} className={input} /></label>
+      <label className="text-sm"><span className="mb-1 block text-ink-300">Thinking (reasoning models)</span>
+        <select value={form.thinking} onChange={set("thinking")} className={input}>
+          <option value="default">Model default</option>
+          <option value="off">Off: faster answers</option>
+          <option value="on">On: slower, more deliberate</option>
+        </select>
+        <span className="mt-1 block text-xs text-ink-400">
+          {form.provider_type === "ollama" ? "Sent as Ollama's think option." : "Sent as chat_template_kwargs.enable_thinking (vLLM/SGLang, e.g. Qwen3)."}
+        </span></label>
+      <label className="text-sm"><span className="mb-1 block text-ink-300">Max simultaneous requests</span>
+        <input type="number" min={0} max={32} value={form.max_concurrent} onChange={set("max_concurrent")} className={input} />
+        <span className="mt-1 block text-xs text-ink-400">0 = unlimited. Use 1–2 for a single-GPU server; agents queue instead of timing out.</span></label>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.enabled} onChange={set("enabled")} /> Enabled</label>
       <div className="flex items-center gap-2 md:col-span-2">
         <button className={primary} disabled={save.isPending}>{existing ? "Save" : "Add provider"}</button>
@@ -123,9 +138,11 @@ function AgentRow({ a, providers }: { a: AgentConfig; providers: LLMProvider[] }
   const qc = useQueryClient();
   const update = useMutation({ mutationFn: (body: Partial<AgentConfig>) => admin.updateAgent(a.name, body), onSuccess: () => qc.invalidateQueries({ queryKey: ["admin"] }) });
   const provider = providers.find((p) => p.id === a.provider);
+  const problem = a.enabled && (!provider ? "provider not found" : !provider.enabled ? "provider is disabled" : null);
   return (
     <tr className="border-t border-ink-700">
-      <td className="py-2 pr-3"><p className="font-medium">{a.label}</p><p className="text-xs text-ink-400">task: {a.task}</p></td>
+      <td className="py-2 pr-3"><p className="font-medium">{a.label}</p><p className="text-xs text-ink-400">task: {a.task}</p>
+        {problem && <p role="alert" className="text-xs text-down">⚠ Will fail: {problem}. Choose an enabled provider.</p>}</td>
       <td className="pr-3">
         <select aria-label={`${a.label} provider`} className={input} value={a.provider ?? ""}
           onChange={(e) => {
@@ -227,12 +244,23 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
 
       <Card title="Agents">
         {agents.isLoading ? <Loading /> : agents.error ? <ErrorState error={agents.error} /> : (
+          <>
+          {(() => {
+            const broken = agents.data!.filter((a) => a.enabled && !providers.data!.some((p) => p.id === a.provider && p.enabled));
+            return broken.length > 0 && (
+              <p role="alert" className="mb-3 rounded-lg border border-down/40 bg-down/10 p-3 text-sm text-down">
+                {broken.length} agent(s) are routed to a missing or disabled provider and will fail in research runs:
+                {" "}{broken.map((a) => a.label).join(", ")}.
+              </p>
+            );
+          })()}
           <table className="w-full text-sm">
             <thead><tr className="text-left text-xs uppercase tracking-wide text-ink-400">
               <th className="pb-2 font-medium">Agent</th><th className="pb-2 font-medium">Provider</th>
               <th className="pb-2 font-medium">Model</th><th className="pb-2 font-medium">Enabled</th></tr></thead>
             <tbody>{agents.data!.map((a) => <AgentRow key={a.name} a={a} providers={providers.data!} />)}</tbody>
           </table>
+          </>
         )}
       </Card>
 

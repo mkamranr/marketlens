@@ -148,7 +148,11 @@ How it behaves:
    - Ollama → type *Ollama*, base URL like `http://your-server:11434`
    - From inside Docker, an LLM on the same host is reachable at `http://host.docker.internal:<port>`.
 3. Press **Test**: the models the server reports are registered automatically.
-4. Under **Agents**, pick the provider and model for *technical analysis* and *news analysis*.
+4. Under **Agents**, pick the provider and model for every agent (technical, news, fundamental, macro, sector,
+   contrarian, synthesis). Settings warns about agents routed to a missing or disabled provider.
+5. For a self-hosted reasoning model (e.g. Qwen3 on vLLM), edit the provider: set **Thinking** to *Off* for much
+   faster answers (sent as `chat_template_kwargs.enable_thinking`; Ollama: `think`), limit **Max simultaneous
+   requests** to 1–2 on a single GPU, and raise the **Timeout** if needed. Timed-out requests are not retried.
 
 Until then the **mock LLM** is used and every report says so.
 
