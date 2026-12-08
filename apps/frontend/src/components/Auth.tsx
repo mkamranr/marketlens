@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { ApiError, AUTH_REQUIRED, auth, ROLE_RANK, type Role, type User } from "../services/api";
 import { Card, Loading } from "./ui";
@@ -13,6 +13,13 @@ interface AuthValue {
 }
 
 const AuthContext = createContext<AuthValue | null>(null);
+
+/** Switch the signed-in user. Drops other users' cached data but keeps the ["me"] query (and its observer) alive;
+ *  qc.clear() would detach the observer so the page would not re-render until a reload. */
+function setUser(qc: QueryClient, user: User | null) {
+  qc.removeQueries({ predicate: (q) => q.queryKey[0] !== "me" });
+  qc.setQueryData(["me"], user);
+}
 
 export function useAuth(): AuthValue {
   const value = useContext(AuthContext);
@@ -31,7 +38,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   useEffect(() => {
-    const expired = () => { if (qc.getQueryData(["me"])) { qc.clear(); qc.setQueryData(["me"], null); } };
+    const expired = () => { if (qc.getQueryData(["me"])) { setUser(qc, null); } };
     window.addEventListener(AUTH_REQUIRED, expired);
     return () => window.removeEventListener(AUTH_REQUIRED, expired);
   }, [qc]);
@@ -52,7 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value: AuthValue = {
     user: me.data,
     can: (minimum) => ROLE_RANK[me.data!.role] >= ROLE_RANK[minimum],
-    signOut: () => { auth.logout().finally(() => { qc.clear(); qc.setQueryData(["me"], null); }); },
+    signOut: () => { auth.logout().finally(() => { setUser(qc, null); }); },
   };
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -67,7 +74,7 @@ function SignIn() {
   const [password, setPassword] = useState("");
   const login = useMutation({
     mutationFn: () => auth.login(email, password),
-    onSuccess: (user) => { qc.clear(); qc.setQueryData(["me"], user); },
+    onSuccess: (user) => { setUser(qc, user); },
   });
   return (
     <Centered>
