@@ -26,11 +26,19 @@ def audit(db: Session, actor: str, action: str, resource_type: str, resource_id:
 
 
 def seed_llm(db: Session) -> None:
-    """Load config/llm.yaml into the database once. Afterwards the database is the source of truth."""
-    if db.scalar(select(LLMProvider.id).limit(1)):
-        return
+    """Load config/llm.yaml into the database once. Afterwards the database is the source of truth, except that
+    routing tasks added in a newer version are filled in (existing assignments are never changed)."""
     with open(get_settings().config_dir / "llm.yaml", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+    if db.scalar(select(LLMProvider.id).limit(1)):
+        routing = get_routing(db)
+        new = {t: {**r, "enabled": r.get("enabled", True)} for t, r in cfg.get("agent_routing", {}).items()
+               if t not in routing and db.get(LLMProvider, r.get("provider")) is not None}
+        if new:
+            db.merge(SystemSetting(key=ROUTING_KEY, value_json={**routing, **new}))
+            audit(db, "system", "seed", "agent_routing", None, {"added_tasks": sorted(new)})
+            db.commit()
+        return
     for p in cfg["providers"]:
         db.add(LLMProvider(id=p["id"], name=p.get("name", p["id"]), provider_type=p["type"], base_url=p.get("base_url"),
                            enabled=p.get("enabled", False), credential_reference=p.get("api_key_env"),

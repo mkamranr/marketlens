@@ -181,7 +181,78 @@ export interface NewsItemAssessment {
   unsupported_claims: { claim: string; supporting_excerpt: string }[];
 }
 
+export type OutlookLabel = "strong_bullish" | "bullish" | "neutral" | "bearish" | "strong_bearish" | "insufficient_evidence";
+
+export interface Outlook {
+  horizon: string;
+  label: OutlookLabel;
+  label_text: string;
+  rule_label: OutlookLabel;
+  score_total: number;
+  components: { component: string; score: number | null; available: boolean; detail: string }[];
+  conflicting_evidence: boolean;
+  contrarian_challenges: number;
+  evidence_quality: { level: "low" | "medium" | "high"; reasons: string[] };
+  withheld_reason: string | null;
+}
+
+export interface Finding { id: string; source: string; stance: "bullish" | "bearish" | "neutral"; statement: string }
+
+interface Dist { n: number; mean?: number; median?: number; q10?: number; q90?: number; pct_positive?: number }
+export interface Analogue {
+  available: boolean;
+  reason?: string;
+  horizon?: string;
+  methodology: string;
+  regime?: { trend: string; rsi: string; volatility: string };
+  analogues?: Dist;
+  all_windows?: Dist;
+  sufficient?: boolean;
+  period?: [string, string] | null;
+  pct_positive_diff?: number;
+  limitations?: string[];
+}
+
+export interface ContextFactor {
+  factor: string;
+  category: string;
+  direction: "supportive" | "adverse" | "mixed" | "unclear";
+  mechanism: string;
+  evidence: { kind: "data" | "article"; ref: string; excerpt: string }[];
+}
+
+export interface ContextAssessment {
+  summary: string;
+  factors: ContextFactor[];
+  removed_factors: ContextFactor[];
+  limitations: string[];
+}
+
+export interface MacroSeries {
+  id: string; label: string; unit: string; date: string; value: number;
+  three_months_earlier: number | null; twelve_months_earlier: number | null; change_12m: number | null;
+  source_id: string; status: string;
+}
+
+export interface Zone { kind: string; low: number; high: number; as_of: string; methodology: string; invalidation: string; uncertainty: string }
+
+interface Section { status: StepStatus; skipped_reason?: string | null; provider_id?: string | null; model?: string | null }
+
+export interface RiskSection {
+  status?: StepStatus;
+  trend?: string;
+  metrics?: {
+    as_of: string; volatility_20d: number | null; volatility_60d: number | null; volatility_1y: number | null;
+    volatility_percentile_1y: number | null; current_drawdown_from_1y_high: number; worst_day_1y: number | null;
+    drawdown_1y: { max_drawdown: number | null; peak_date: string; trough_date: string };
+    var95_1d?: number; es95_1d?: number; avg_volume_20d?: number; avg_dollar_volume_20d?: number;
+  };
+  flags?: { flag: string; severity: string; detail: string }[];
+  general?: string[];
+}
+
 export interface Report {
+  schema_version?: number;
   run_id: string;
   status: RunStatus;
   generated_at: string;
@@ -189,7 +260,7 @@ export interface Report {
   mode: string;
   horizons: string[];
   disclaimer: string;
-  instrument: { id: string; symbol: string; name: string; asset_class: string; currency: string };
+  instrument: { id: string; symbol: string; name: string; asset_class: string; currency: string; sector?: string | null };
   snapshot: Quote | null;
   technical: {
     status: StepStatus;
@@ -212,8 +283,39 @@ export interface Report {
     analysis?: { overall_summary: string; items: NewsItemAssessment[] } | null;
   };
   forecasts?: { status: StepStatus; forecasts?: ReportForecast[] };
+  // Phase 4 (schema_version 2)
+  outlooks?: Outlook[];
+  completeness?: { completed: number; applicable: number };
+  summary?: Section & {
+    narrative?: { executive_summary: string; why_bullish: string[]; why_bearish: string[]; what_to_monitor: string[];
+      limitations: string[]; unverified_numbers: string[] } | null;
+    bullish_findings: Finding[];
+    bearish_findings: Finding[];
+  };
+  historical_patterns?: Section & { by_horizon?: Record<string, Analogue> | null };
+  fundamentals?: Section & {
+    data?: { available: boolean; reason?: string; status?: string; fetched_at?: string; latest_quarter?: string | null;
+      sector?: string | null; industry?: string | null; currency?: string | null; metrics?: Record<string, number>; source_id?: string } | null;
+    assessment?: { summary: string; valuation_context: string; limitations: string[];
+      observations: { metric: string; value: number; assessment: "supportive" | "concerning" | "neutral"; interpretation: string }[];
+      rejected_observations: unknown[] } | null;
+  };
+  macro?: Section & { macro?: { available: boolean; series: MacroSeries[]; missing: string[]; region_note: string | null } | null;
+    assessment?: ContextAssessment | null; articles?: NewsCitation[] | null };
+  sector?: Section & { assessment?: ContextAssessment | null; articles?: NewsCitation[] | null };
+  correlation?: Section & { benchmarks?: { benchmark: string; name: string; correlation: number; beta: number | null;
+    sessions: number; from: string; to: string }[] | null; methodology?: string | null };
+  risk?: RiskSection;
+  zones?: Zone[];
+  invalidation?: string[];
+  monitor?: string[];
+  findings?: Finding[];
+  contrarian?: Section & { review?: { summary: string; leading_stance: string; unsupported_assumptions: string[];
+    possibly_priced_in: string[]; removed_challenges: unknown[];
+    challenges: { target_finding_id: string; counter_argument: string; evidence_finding_ids: string[]; what_would_change_view: string }[] } | null };
+  outlook_rules?: string[];
   evidence_summary: { total: number; by_sentiment: Record<string, number> };
-  validation: { passed: boolean; checks: { check: string; ok: boolean; detail: string }[] };
+  validation: { passed: boolean; checks: { check: string; ok: boolean; detail: string; severity?: "critical" | "warning" }[] };
   missing_data: string[];
   warnings: string[];
   agents: Record<string, StepStatus>;
@@ -259,7 +361,24 @@ export const research = {
   report: (id: string) => get<Report>(`/research/${id}/report`),
   retry: (id: string) => send<ResearchRun>("POST", `/research/${id}/retry`),
   news: (instrumentId: string) => get<NewsArticle[]>(`/instruments/${instrumentId}/news`),
+  reports: (asset_class?: string) => get<ReportSummary[]>("/reports", { asset_class }),
 };
+
+export interface ReportSummary {
+  run_id: string;
+  instrument_id: string;
+  symbol: string;
+  name: string;
+  asset_class: string;
+  mode: string;
+  status: RunStatus;
+  generated_at: string | null;
+  schema_version: number;
+  outlooks: { horizon: string; label: OutlookLabel; label_text: string; evidence_quality: string }[];
+  validation_passed: boolean;
+  freshness_status: string | null;
+  warnings: number;
+}
 
 // ---------------------------------------------------------------- forecasts
 

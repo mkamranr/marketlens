@@ -46,12 +46,12 @@ function StartForm() {
           <span className="mb-1 block text-ink-300">Mode</span>
           <select value={mode} onChange={(e) => setMode(e.target.value)}
             className="w-full rounded-lg border border-ink-700 bg-ink-900 px-3 py-2">
-            <option value="standard">Standard</option>
-            <option value="quick">Quick</option>
+            <option value="standard">Standard: all agents and contrarian review</option>
+            <option value="quick">Quick: price, technicals, forecasts, news, risk</option>
           </select>
         </label>
         <fieldset className="md:col-span-2">
-          <legend className="mb-1 text-sm text-ink-300">Forecast horizons <span className="text-ink-400">(recorded now; forecasts arrive in Phase 3)</span></legend>
+          <legend className="mb-1 text-sm text-ink-300">Forecast horizons <span className="text-ink-400">(one outlook per horizon)</span></legend>
           <div className="flex flex-wrap gap-3">
             {HORIZONS.map((h) => (
               <label key={h.value} className="flex items-center gap-1.5 text-sm">
@@ -81,8 +81,9 @@ export function Research() {
       <div>
         <h1 className="text-2xl font-semibold">Research</h1>
         <p className="text-sm text-ink-400">
-          Multi-agent research: technical indicators calculated in code and explained by an LLM, plus news analysis
-          with cited sources. Outlook labels and forecasts come in later phases.
+          Multi-agent research: technical, historical, fundamental, news, macro, sector, correlation and risk analysis,
+          challenged by a contrarian review. The outlook label comes from fixed rules over code-calculated evidence;
+          language models only explain it, and every claim cites its source.
         </p>
       </div>
       <StartForm />

@@ -23,3 +23,35 @@ Mark priced_in as "unknown" unless the article itself provides evidence."""
 
 def with_facts(intro: str, facts: dict) -> str:
     return f"{intro}\n<facts>{json.dumps(facts, ensure_ascii=False, default=str)}</facts>"
+
+
+FUNDAMENTAL_SYSTEM = BASE_RULES + """
+Task: assess the company's provided fundamental metrics (valuation, profitability, growth, balance sheet, dividends).
+Pick the most informative metrics (at most 8). For each, copy the value exactly, say whether it is supportive,
+concerning or neutral for the company's outlook and why. Ratios are given as fractions (0.25 = 25%).
+No peer or sector averages are provided: do not claim the company is cheap or expensive versus peers."""
+
+MACRO_SYSTEM = BASE_RULES + """
+Task: identify the macroeconomic and geopolitical factors most relevant to the instrument, using only the provided
+macro series and articles. For each factor explain the transmission mechanism (e.g. how higher rates affect growth
+stocks, banks, currencies or crypto liquidity). Every factor must cite evidence: a data series id (kind "data") or
+an article id (kind "article") with a verbatim quote from that article's text. Do not draw dramatic conclusions
+from unverified or opinion pieces. If evidence is thin, return fewer factors."""
+
+SECTOR_SYSTEM = BASE_RULES + """
+Task: identify sector, technology, competitive, supply-chain and regulatory themes relevant to the instrument,
+using only the provided articles and instrument context. Every factor must cite at least one article id (kind
+"article") with a verbatim quote from that article's text. If the articles are not about the sector, return no
+factors and say so."""
+
+CONTRARIAN_SYSTEM = BASE_RULES + """
+Task: challenge the leading thesis. Review the findings (each has an id, stance and statement) and the provisional
+outlook. For each challenge cite the ids of findings that support the counter-argument; do not invent evidence and
+do not oppose for the sake of balance. Also list assumptions the thesis relies on that the findings do not support,
+finding ids that may already be priced in, and what new evidence would change the view."""
+
+SYNTHESIS_SYSTEM = BASE_RULES + """
+Task: write the research summary for an analyst. The outlook label was decided by fixed rules and must not be
+changed or re-argued; explain it. Summarize why the outlook could be bullish and why it could be bearish using
+only the provided findings, list what to monitor next, and state limitations (missing data, model reliability).
+Copy any number exactly as provided."""

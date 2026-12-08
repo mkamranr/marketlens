@@ -9,6 +9,7 @@ import { ForecastPerformance } from "./pages/ForecastPerformance";
 import { InstrumentDetail } from "./pages/InstrumentDetail";
 import { Markets } from "./pages/Markets";
 import { Overview } from "./pages/Overview";
+import { Reports } from "./pages/Reports";
 import { Research } from "./pages/Research";
 import { ResearchRun } from "./pages/ResearchRun";
 import { Settings } from "./pages/Settings";
@@ -18,7 +19,6 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30
 const PLANNED: { path: string; title: string; phase: string; text: string }[] = [
   { path: "watchlists", title: "Watchlists", phase: "Phase 5", text: "Track instruments and get notified about material changes." },
   { path: "alerts", title: "Alerts", phase: "Phase 5", text: "Price, event and outlook-change notifications." },
-  { path: "reports", title: "Reports", phase: "Phase 4", text: "Completed research reports with sources and methodology." },
 ];
 
 createRoot(document.getElementById("root")!).render(
@@ -33,6 +33,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="research" element={<Research />} />
             <Route path="research/:id" element={<ResearchRun />} />
             <Route path="forecast-performance" element={<ForecastPerformance />} />
+            <Route path="reports" element={<Reports />} />
             <Route path="settings" element={<Settings />} />
             {PLANNED.map((p) => (
               <Route key={p.path} path={p.path} element={

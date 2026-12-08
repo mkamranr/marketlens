@@ -57,6 +57,10 @@ class AlphaVantageProvider(HttpProvider):
             raise ProviderError(f"alphavantage: {text[:200]}")
         return body
 
+    def query(self, params: dict) -> dict:
+        """Reference/economic endpoints (OVERVIEW, FEDERAL_FUNDS_RATE, ...); counts against the same budget."""
+        return self._get(params)
+
     def _fetch_daily(self, instrument: dict, start: date, end: date) -> list[tuple[date, dict]]:
         q = self._query(instrument)
         if q is None:

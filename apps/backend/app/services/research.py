@@ -141,3 +141,25 @@ def list_runs(db: Session, instrument_id: str | None, limit: int) -> list[tuple[
     if instrument_id:
         stmt = stmt.where(ResearchRun.instrument_id == instrument_id)
     return list(db.execute(stmt.order_by(ResearchRun.started_at.desc()).limit(limit)).all())
+
+
+def list_reports(db: Session, instrument_id: str | None, asset_class: str | None, limit: int) -> list[dict]:
+    """Finished runs with a stored report, newest first, summarized for the Reports page."""
+    stmt = (select(ResearchRun, Instrument).join(Instrument, Instrument.id == ResearchRun.instrument_id)
+            .where(ResearchRun.final_report_json.is_not(None)))
+    if instrument_id:
+        stmt = stmt.where(ResearchRun.instrument_id == instrument_id)
+    if asset_class:
+        stmt = stmt.where(Instrument.asset_class == asset_class)
+    out = []
+    for run, inst in db.execute(stmt.order_by(ResearchRun.started_at.desc()).limit(limit)).all():
+        rep = run.final_report_json
+        out.append({"run_id": run.id, "instrument_id": inst.id, "symbol": inst.symbol, "name": inst.name,
+                    "asset_class": inst.asset_class, "mode": run.mode, "status": run.status,
+                    "generated_at": rep.get("generated_at"), "schema_version": rep.get("schema_version", 1),
+                    "outlooks": [{"horizon": o["horizon"], "label": o["label"], "label_text": o["label_text"],
+                                  "evidence_quality": o["evidence_quality"]["level"]} for o in rep.get("outlooks", [])],
+                    "validation_passed": (rep.get("validation") or {}).get("passed", False),
+                    "freshness_status": (rep.get("snapshot") or {}).get("freshness_status"),
+                    "warnings": len(rep.get("warnings", []))})
+    return out

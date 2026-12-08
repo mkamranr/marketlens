@@ -39,3 +39,8 @@ providers:
 agent_routing:
   technical_explanation: {provider: mock, model: mock-structured}
   news_analysis: {provider: mock, model: mock-structured}
+  fundamental_analysis: {provider: mock, model: mock-structured}
+  macro_analysis: {provider: mock, model: mock-structured}
+  sector_analysis: {provider: mock, model: mock-structured}
+  contrarian_review: {provider: mock, model: mock-structured}
+  synthesis: {provider: mock, model: mock-structured}

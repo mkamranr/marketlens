@@ -6,9 +6,10 @@ AI-assisted, quantitative-first market research and decision-support platform. F
 [`MarketLens_Project_Specification.md`](MarketLens_Project_Specification.md). Plan, status and roadmap:
 [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
-> **Current status: Phase 3 done** (walk-forward quantitative forecasts, calibration, performance page) plus real
-> market-data providers (Massive, Marketstack, Pyth Pro, Alpha Vantage) configured in **Settings**. Without API keys
-> the deterministic **mock** provider serves **synthetic demo data**, and the UI says so. No outlook labels or trading.
+> **Current status: Phase 4 done** (full multi-agent research with a rule-based outlook, risk, zones, contrarian
+> review and the complete report) on top of walk-forward forecasts and real market-data providers (Massive,
+> Marketstack, Pyth Pro, Alpha Vantage) configured in **Settings**. Without API keys the deterministic **mock**
+> provider serves **synthetic demo data**, the UI says so, and the outlook label is withheld. No trading.
 > Research software, not investment advice.
 
 ## What works
@@ -38,6 +39,21 @@ Phase 3:
   A model is primary only if it is *validated* against the baseline; otherwise the baseline is shown and the reason given.
 - **Forecast Performance** page: pooled walk-forward metrics (Brier, log loss, 80% coverage, direction hit rate, MAE),
   calibration curve and live outcomes of stored forecasts. Research reports include the forecasts and check them.
+
+Phase 4:
+- **Research graph** (16 steps): technical, historical analogues, forecasts, fundamentals, correlation and news run in
+  parallel; macro/geopolitical and sector analysis follow news gathering; then risk assessment, contrarian review,
+  validation (critical vs warning checks, look-ahead checks), synthesis and the report. *Quick* mode runs price,
+  technicals, forecasts, news and risk only; steps that do not apply (fundamentals for crypto) are marked skipped.
+- **Outlook per horizon** decided by fixed, published rules (`app/quantitative/outlook.py`): trend, validated forecast,
+  analogues, material news and downside risk. Conflicting evidence moves the label toward neutral; it is withheld as
+  *Insufficient evidence* when data is synthetic or stale, validation fails or too little can be scored. LLMs explain
+  but never set the label. Probability, interval, evidence quality, calibration and completeness are shown separately.
+- **Fundamentals and US macro series** from Alpha Vantage (cached in `reference_snapshots`, 7 / 3 days), risk metrics
+  (volatility, drawdown, VaR/ES, liquidity), benchmark correlation/beta, analytical zones with methodology,
+  invalidation and uncertainty. Every LLM factor must cite a data series or quote an article; contrarian challenges
+  must cite existing findings.
+- **Reports** page listing finished runs with their outlook, validation and data freshness.
 
 ## Repository layout
 

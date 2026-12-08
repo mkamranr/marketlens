@@ -230,7 +230,7 @@ class EvidenceItem(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     research_run_id: Mapped[str] = mapped_column(ForeignKey("research_runs.id", ondelete="CASCADE"), index=True)
     agent_name: Mapped[str] = mapped_column(String(64))
-    source_type: Mapped[str] = mapped_column(String(32))  # news | calculation
+    source_type: Mapped[str] = mapped_column(String(32))  # news | calculation | fundamental | macro_data
     source_id: Mapped[str | None] = mapped_column(String(100))
     claim: Mapped[str] = mapped_column(String(2000))
     sentiment: Mapped[str | None] = mapped_column(String(16))
@@ -314,3 +314,19 @@ class ForecastOutcome(Base):
     direction_correct: Mapped[bool | None] = mapped_column(Boolean)  # None when the forecast had no direction
     inside_interval: Mapped[bool] = mapped_column(Boolean)
     evaluation_status: Mapped[str] = mapped_column(String(16))  # evaluated
+
+
+# ---------------------------------------------------------------- Phase 4: reference data
+
+class ReferenceSnapshot(Base):
+    """Cached reference data from a provider (company overview, macro series), refreshed after a TTL."""
+
+    __tablename__ = "reference_snapshots"
+    __table_args__ = (Index("ix_reference_kind_key", "kind", "key", unique=True),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(32))  # overview | macro
+    key: Mapped[str] = mapped_column(String(100))  # symbol or series id
+    provider_id: Mapped[str] = mapped_column(String(64))
+    fetched_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)

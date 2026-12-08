@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { HORIZON_ORDER, IntervalPlot, modelColor, modelLabel, StatusTag } from "../components/Forecasts";
+import { AllFindings, Analogues, BullBear, ContextFactors, Contrarian, Correlation, Fundamentals, MacroTable, OutlookPanel, Risk, Zones } from "../components/ReportSections";
 import { RunStatusBadge, stanceTone, StepIcon, Tag } from "../components/research";
 import { Card, ErrorState, FreshnessBadge, InfoTip, Loading } from "../components/ui";
 import { formatNumber, formatPct, formatPrice, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
@@ -167,34 +168,83 @@ function Forecasts({ f, instrumentId }: { f: NonNullable<Report["forecasts"]>; i
 }
 
 function ReportView({ report }: { report: Report }) {
+  const v2 = (report.schema_version ?? 1) >= 2;
+  const articles = new Map([...(report.news.articles ?? []), ...(report.macro?.articles ?? []),
+    ...(report.sector?.articles ?? [])].map((a) => [a.id, a]));
+  const findings = report.findings ?? [];
   return (
     <div className="space-y-6">
-      {report.warnings.length > 0 && (
-        <Card title={<span className="flex items-center gap-2"><TriangleAlert size={18} className="text-warn" aria-hidden /> Warnings & limitations</span>}>
+      {(report.warnings.length > 0 || report.missing_data.length > 0) && (
+        <Card title={<span className="flex items-center gap-2"><TriangleAlert size={18} className="text-warn" aria-hidden /> Data freshness, warnings & missing information</span>}>
           <ul className="list-disc space-y-1 pl-5 text-sm text-warn">{report.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
           <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-ink-300">{report.missing_data.map((m) => <li key={m}>{m}</li>)}</ul>
         </Card>
       )}
+      {v2 && <Card title="Outlook"><OutlookPanel report={report} /></Card>}
       {report.forecasts && (
-        <Card title="Quantitative forecasts"><Forecasts f={report.forecasts} instrumentId={report.instrument.id} /></Card>
+        <Card title="Forecast distribution"><Forecasts f={report.forecasts} instrumentId={report.instrument.id} /></Card>
       )}
+      {report.summary && <Card title="Bullish and bearish case"><BullBear s={report.summary} /></Card>}
+      {report.historical_patterns && <Card title="Historical patterns"><Analogues h={report.historical_patterns} /></Card>}
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Technical analysis"><Technical t={report.technical} /></Card>
-        <Card title={`News & events (${report.evidence_summary.total} evidence items)`}><News n={report.news} /></Card>
+        {report.fundamentals && <Card title="Fundamental analysis"><Fundamentals f={report.fundamentals} /></Card>}
       </div>
+      <Card title={`News & events (${report.evidence_summary.total} evidence items)`}><News n={report.news} /></Card>
+      {v2 && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card title="Macroeconomic & geopolitical factors">
+            <div className="space-y-4">
+              {report.macro?.macro && <MacroTable m={report.macro.macro} />}
+              <ContextFactors a={report.macro?.assessment} articles={articles}
+                emptyText={report.macro?.status === "skipped" ? `Skipped: ${report.macro.skipped_reason}.` : `Macro analysis ${report.macro?.status ?? "unavailable"}.`} />
+            </div>
+          </Card>
+          <Card title="Sector & technology factors">
+            <ContextFactors a={report.sector?.assessment} articles={articles}
+              emptyText={report.sector?.status === "skipped" ? `Skipped: ${report.sector.skipped_reason}.` : `Sector analysis ${report.sector?.status ?? "unavailable"}.`} />
+          </Card>
+        </div>
+      )}
+      {v2 && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          {report.correlation && <Card title="Correlation & broader market"><Correlation c={report.correlation} /></Card>}
+          {report.risk && <Card title="Risk assessment"><Risk r={report.risk} /></Card>}
+        </div>
+      )}
+      {v2 && (
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card title="Analytical zones"><Zones zones={report.zones ?? []} currency={priceUnit(report.instrument)} /></Card>
+          <Card title="Invalidation & what to monitor">
+            <p className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-400">The view would be invalidated by</p>
+            <ul className="list-disc space-y-1 pl-5 text-sm">{(report.invalidation ?? []).map((x) => <li key={x}>{x}</li>)}</ul>
+            <p className="mb-1 mt-4 text-xs font-medium uppercase tracking-wide text-ink-400">Monitor next</p>
+            <ul className="list-disc space-y-1 pl-5 text-sm text-ink-300">{(report.monitor ?? []).map((x) => <li key={x}>{x}</li>)}</ul>
+          </Card>
+        </div>
+      )}
+      {report.contrarian && (
+        <Card title="Contrarian review">
+          <div className="space-y-4"><Contrarian c={report.contrarian} findings={findings} />{findings.length > 0 && <AllFindings findings={findings} />}</div>
+        </Card>
+      )}
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Validation">
+        <Card title={<span className="flex items-center gap-2">Validation {report.validation.passed ? <Tag tone="up">passed</Tag> : <Tag tone="down">failed</Tag>}</span>}>
           <ul className="space-y-1.5 text-sm">
             {report.validation.checks.map((c) => (
               <li key={c.check} className="flex items-start justify-between gap-3">
-                <span>{c.ok ? "✓" : "✗"} {c.check}</span><span className={`text-xs ${c.ok ? "text-ink-400" : "text-down"}`}>{c.detail}</span>
+                <span>{c.ok ? "✓" : "✗"} {c.check}{c.severity === "critical" && <span className="ml-1.5 text-[10px] uppercase tracking-wide text-ink-400">critical</span>}</span>
+                <span className={`text-right text-xs ${c.ok ? "text-ink-400" : c.severity === "warning" ? "text-warn" : "text-down"}`}>{c.detail}</span>
               </li>
             ))}
           </ul>
         </Card>
-        <Card title="Methodology">
+        <Card title="Sources, methodology & limitations">
           <ul className="list-disc space-y-1 pl-5 text-sm text-ink-300">{report.methodology.map((m) => <li key={m}>{m}</li>)}</ul>
-          <p className="mt-3 text-xs text-ink-400">Graph {report.graph_version} · generated {formatUtc(report.generated_at)}</p>
+          <p className="mt-3 text-xs text-ink-400">
+            Graph {report.graph_version} · generated {formatUtc(report.generated_at)} ·
+            {" "}<Link to="/forecast-performance" className="underline">model performance</Link>
+          </p>
         </Card>
       </div>
       <p className="text-xs text-ink-400">{report.disclaimer}</p>

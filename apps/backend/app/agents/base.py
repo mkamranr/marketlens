@@ -12,6 +12,8 @@ class AgentOutcome:
     llm: StructuredResult | None = None
     # Set when the LLM step failed but code-computed results are still returned.
     error: str | None = None
+    # Set when the step does not apply (e.g. fundamentals for crypto); the reason is shown in the report.
+    skipped: str | None = None
 
 
 _NUMBER = re.compile(r"(?<![\w.])[-+]?\d[\d,]*\.?\d*%?")

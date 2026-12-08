@@ -1,5 +1,6 @@
 from sqlalchemy import select
 
+from app.graphs.research import STEPS
 from app.models import LLMProvider
 
 ADMIN = {"Authorization": "Bearer test-admin-token"}
@@ -18,7 +19,7 @@ def test_research_run_end_to_end(client, instrument_id):
     assert client.get(f"/api/v1/research/{run_id}").json()["status"] == "completed"
 
     progress = client.get(f"/api/v1/research/{run_id}/progress").json()
-    assert [s["status"] for s in progress["steps"]] == ["completed"] * 8
+    assert {s["name"]: s["status"] for s in progress["steps"]} == {n: "completed" for n, _, _ in STEPS}
     tech = next(s for s in progress["steps"] if s["name"] == "technical_analysis")
     assert tech["provider_id"] == "mock" and tech["duration_s"] is not None
 
@@ -33,11 +34,20 @@ def test_research_run_end_to_end(client, instrument_id):
     assert all(0 <= f["probability_positive"] <= 1 for f in fc["forecasts"])
     assert any(c["check"] == "Forecasts match requested horizons" and c["ok"] for c in report["validation"]["checks"])
     assert "not investment advice" in report["disclaimer"]
+    # Phase 4: rule-based outlook per horizon; demo prices mean low evidence quality, so the label is withheld.
+    assert [o["horizon"] for o in report["outlooks"]] == ["5d", "30d"]
+    assert all(o["label"] == "insufficient_evidence" and "synthetic" in o["withheld_reason"] for o in report["outlooks"])
+    assert report["schema_version"] == 2 and report["findings"] and report["invalidation"]
+    assert report["risk"]["metrics"]["volatility_20d"] > 0
+    assert set(report["historical_patterns"]["by_horizon"]) == {"5d", "30d"}
+    assert report["fundamentals"]["data"]["available"] is False  # Alpha Vantage not configured in tests
+    assert report["contrarian"]["status"] == "completed" and report["summary"]["narrative"]["executive_summary"]
+    assert all(c["severity"] in ("critical", "warning") for c in report["validation"]["checks"])
 
     evidence = client.get(f"/api/v1/research/{run_id}/evidence").json()
     news_ev = [e for e in evidence if e["source_type"] == "news"]
     assert news_ev and all(e["source"]["url"] and e["source"]["published_at"] for e in news_ev)
-    assert {e["source_type"] for e in evidence} == {"news", "calculation"}
+    assert {"news", "calculation"} <= {e["source_type"] for e in evidence}
 
     agents = client.get(f"/api/v1/research/{run_id}/agents").json()
     assert agents[0]["agent_name"] == "validate_request"
@@ -70,7 +80,10 @@ def test_failing_agent_makes_run_partial_not_successful(client, instrument_id, m
     assert steps["technical_analysis"]["status"] == "failed"
     assert "provider exploded" in steps["technical_analysis"]["error"]
     report = client.get(f"/api/v1/research/{run_id}/report").json()
-    assert report["agents"]["technical_analysis"] == "failed" and not report["validation"]["passed"]
+    assert report["agents"]["technical_analysis"] == "failed"
+    # The LLM explanation is optional evidence (the trend is computed in code), so its failure is a warning.
+    check = next(c for c in report["validation"]["checks"] if c["check"] == "Analyzing technical indicators completed")
+    assert not check["ok"] and check["severity"] == "warning"
     assert any("failed" in w for w in report["warnings"])
     retry = client.post(f"/api/v1/research/{run_id}/retry")
     assert retry.status_code == 202 and retry.json()["id"] != run_id

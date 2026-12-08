@@ -6,7 +6,7 @@ import { Card, ErrorState, InfoTip, Loading, Segmented } from "../components/ui"
 import { formatNumber, formatUtc } from "../lib/format";
 import { admin, adminToken, forecasts, type PerformanceRow } from "../services/api";
 
-const ASSET_CLASSES = [["", "All asset classes"], ["equity", "Stocks"], ["etf", "ETFs"], ["index", "Indices"],
+export const ASSET_CLASSES = [["", "All asset classes"], ["equity", "Stocks"], ["etf", "ETFs"], ["index", "Indices"],
   ["crypto", "Crypto"], ["forex", "Forex"], ["commodity", "Commodities"]] as const;
 const pct = (v: number | null | undefined, d = 1) => (v == null ? "—" : `${(v * 100).toFixed(d)}%`);
 

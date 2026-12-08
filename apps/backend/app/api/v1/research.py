@@ -64,6 +64,12 @@ def list_research(instrument_id: str | None = None, limit: int = Query(20, ge=1,
     return [_out(r, i) for r, i in research_service.list_runs(db, instrument_id, limit)]
 
 
+@router.get("/reports")
+def list_reports(instrument_id: str | None = None, asset_class: str | None = None,
+                 limit: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)):
+    return research_service.list_reports(db, instrument_id, asset_class, limit)
+
+
 @router.get("/research/{run_id}", response_model=RunOut)
 def get_research(run: ResearchRun = Depends(_run), db: Session = Depends(get_db)):
     return _out(run, db.get(Instrument, run.instrument_id))
