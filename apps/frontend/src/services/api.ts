@@ -211,6 +211,7 @@ export interface Report {
     articles?: NewsCitation[];
     analysis?: { overall_summary: string; items: NewsItemAssessment[] } | null;
   };
+  forecasts?: { status: StepStatus; forecasts?: ReportForecast[] };
   evidence_summary: { total: number; by_sentiment: Record<string, number> };
   validation: { passed: boolean; checks: { check: string; ok: boolean; detail: string }[] };
   missing_data: string[];
@@ -258,6 +259,85 @@ export const research = {
   report: (id: string) => get<Report>(`/research/${id}/report`),
   retry: (id: string) => send<ResearchRun>("POST", `/research/${id}/retry`),
   news: (instrumentId: string) => get<NewsArticle[]>(`/instruments/${instrumentId}/news`),
+};
+
+// ---------------------------------------------------------------- forecasts
+
+export type CalibrationStatus = "baseline" | "validated" | "no_skill" | "miscalibrated" | "insufficient_data";
+
+export interface CalibrationBin { bin: string; count: number; mean_p: number | null; observed_up: number | null }
+
+export interface EvaluationSummary {
+  n: number;
+  n_eff?: number;
+  mae?: number;
+  rmse?: number;
+  brier?: number;
+  log_loss?: number;
+  coverage_80?: number;
+  directional_accuracy?: number | null;
+  base_rate_up?: number;
+  calibration_curve?: CalibrationBin[];
+}
+
+export interface ReportForecast {
+  id: string;
+  horizon: string;
+  model_id: string;
+  is_primary: boolean;
+  calibration_status: CalibrationStatus;
+  as_of: string;
+  target_date: string;
+  expected_return: number;
+  median_return: number;
+  probability_positive: number;
+  lower_interval: number;
+  upper_interval: number;
+  expected_volatility: number;
+}
+
+export interface Forecast extends ReportForecast {
+  instrument_id: string;
+  research_run_id: string | null;
+  horizon_label: string;
+  interval_level: number;
+  model_version: string;
+  training_cutoff: string | null;
+  calibration_reason: string | null;
+  evaluation: (EvaluationSummary & { evaluated_at: string; data_cutoff: string; method: Record<string, unknown> }) | null;
+  data_provider: string;
+  inputs_hash: string;
+  created_at: string;
+  outcome: { realized_return: number; inside_interval: boolean; direction_correct: boolean | null; outcome_bar_time: string } | null;
+}
+
+export interface ForecastsResponse { disclaimer: string; horizons: Record<string, string>; forecasts: Forecast[] }
+
+export interface PerformanceRow extends EvaluationSummary {
+  horizon: string;
+  model_id: string;
+  model: string;
+  instruments: number;
+  status: CalibrationStatus;
+  status_reason: string;
+  instrument_statuses: Record<string, number>;
+}
+
+export interface Performance {
+  generated_at: string;
+  backtest: PerformanceRow[];
+  live: { horizon: string; model_id: string; n: number; mae: number; coverage_80: number; brier: number; directional_accuracy: number | null }[];
+  pending_outcomes: number;
+  thresholds: { min_samples: number; min_effective: number; brier_margin: number; coverage_tolerance: number };
+  models: { id: string; name: string; version: string; description: string; is_baseline: boolean }[];
+}
+
+export const forecasts = {
+  list: (instrumentId: string) => get<ForecastsResponse>(`/instruments/${instrumentId}/forecasts`),
+  generate: (instrumentId: string, horizons: string[]) =>
+    send<ForecastsResponse>("POST", `/instruments/${instrumentId}/forecasts`, { horizons }),
+  performance: (horizon?: string, asset_class?: string) =>
+    get<Performance>("/forecasts/performance", { horizon, asset_class }),
 };
 
 // ---------------------------------------------------------------- admin
@@ -368,4 +448,6 @@ export const admin = {
   dataRouting: () => adminSend<DataRouting>("GET", "/data-routing"),
   updateDataRouting: (routing: Record<string, string[]>) => adminSend<DataRouting>("PATCH", "/data-routing", { routing }),
   syncMarketData: () => adminSend<{ status: string }>("POST", "/market-data/sync"),
+  backtestForecasts: () => adminSend<{ status: string }>("POST", "/forecasts/backtest", {}),
+  evaluateOutcomes: () => adminSend<{ evaluated: number }>("POST", "/forecasts/evaluate-outcomes"),
 };

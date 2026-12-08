@@ -5,6 +5,7 @@ import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { Planned } from "./components/ui";
 import "./index.css";
+import { ForecastPerformance } from "./pages/ForecastPerformance";
 import { InstrumentDetail } from "./pages/InstrumentDetail";
 import { Markets } from "./pages/Markets";
 import { Overview } from "./pages/Overview";
@@ -16,7 +17,6 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30
 
 const PLANNED: { path: string; title: string; phase: string; text: string }[] = [
   { path: "watchlists", title: "Watchlists", phase: "Phase 5", text: "Track instruments and get notified about material changes." },
-  { path: "forecast-performance", title: "Forecast performance", phase: "Phase 3", text: "Out-of-sample accuracy, calibration and interval coverage." },
   { path: "alerts", title: "Alerts", phase: "Phase 5", text: "Price, event and outlook-change notifications." },
   { path: "reports", title: "Reports", phase: "Phase 4", text: "Completed research reports with sources and methodology." },
 ];
@@ -32,6 +32,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="instruments/:id" element={<InstrumentDetail />} />
             <Route path="research" element={<Research />} />
             <Route path="research/:id" element={<ResearchRun />} />
+            <Route path="forecast-performance" element={<ForecastPerformance />} />
             <Route path="settings" element={<Settings />} />
             {PLANNED.map((p) => (
               <Route key={p.path} path={p.path} element={

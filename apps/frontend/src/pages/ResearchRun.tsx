@@ -1,9 +1,10 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { HORIZON_ORDER, IntervalPlot, modelColor, modelLabel, StatusTag } from "../components/Forecasts";
 import { RunStatusBadge, stanceTone, StepIcon, Tag } from "../components/research";
 import { Card, ErrorState, FreshnessBadge, InfoTip, Loading } from "../components/ui";
-import { formatNumber, formatPrice, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
+import { formatNumber, formatPct, formatPrice, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
 import { research, type Progress, type Report } from "../services/api";
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -127,6 +128,44 @@ function News({ n }: { n: Report["news"] }) {
   );
 }
 
+function Forecasts({ f, instrumentId }: { f: NonNullable<Report["forecasts"]>; instrumentId: string }) {
+  const rows = (f.forecasts ?? []).filter((x) => x.is_primary)
+    .sort((a, b) => HORIZON_ORDER.indexOf(a.horizon) - HORIZON_ORDER.indexOf(b.horizon));
+  if (!rows.length) return <p className="text-sm text-ink-400">Quantitative forecasts {f.status}.</p>;
+  return (
+    <div className="grid gap-6 xl:grid-cols-[3fr_2fr]">
+      <table className="w-full whitespace-nowrap text-sm">
+        <thead><tr className="text-left text-xs text-ink-400">
+          <th className="pb-1 font-medium">Horizon</th><th className="pb-1 font-medium">Model</th>
+          <th className="pb-1 text-right font-medium">Median</th><th className="pb-1 text-right font-medium">80% range</th>
+          <th className="pb-1 text-right font-medium">P(&gt;0)</th><th className="pb-1 pl-3 font-medium">Status</th></tr></thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id} className="border-t border-ink-700">
+              <td className="py-1.5">{r.horizon}<span className="block text-[11px] text-ink-400">to {r.target_date}</span></td>
+              <td><span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: modelColor(r.model_id) }} aria-hidden />
+                {modelLabel(r.model_id)}</span></td>
+              <td className="text-right tabular-nums">{formatPct(r.median_return, 1)}</td>
+              <td className="pl-2 text-right tabular-nums">{formatPct(r.lower_interval, 1)} … {formatPct(r.upper_interval, 1)}</td>
+              <td className="pl-2 text-right tabular-nums">{(r.probability_positive * 100).toFixed(0)}%</td>
+              <td className="pl-3"><StatusTag status={r.calibration_status} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div>
+        <IntervalPlot rows={rows} />
+        <p className="mt-3 text-xs text-ink-400">
+          Primary model per horizon (validated, otherwise the random-walk baseline), from data through {formatUtc(rows[0].as_of)}.
+          {" "}<Link to={`/instruments/${instrumentId}`} className="underline">All models on the instrument page</Link> ·
+          {" "}<Link to="/forecast-performance" className="underline">out-of-sample performance</Link>.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 function ReportView({ report }: { report: Report }) {
   return (
     <div className="space-y-6">
@@ -135,6 +174,9 @@ function ReportView({ report }: { report: Report }) {
           <ul className="list-disc space-y-1 pl-5 text-sm text-warn">{report.warnings.map((w) => <li key={w}>{w}</li>)}</ul>
           <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-ink-300">{report.missing_data.map((m) => <li key={m}>{m}</li>)}</ul>
         </Card>
+      )}
+      {report.forecasts && (
+        <Card title="Quantitative forecasts"><Forecasts f={report.forecasts} instrumentId={report.instrument.id} /></Card>
       )}
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Technical analysis"><Technical t={report.technical} /></Card>

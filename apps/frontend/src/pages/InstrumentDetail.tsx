@@ -3,7 +3,8 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { OVERLAY_COLORS, PriceChart, type Overlay } from "../components/Charts";
 import { RunStatusBadge } from "../components/research";
-import { Card, Change, ErrorState, FreshnessBadge, InfoTip, Loading, Planned, Segmented } from "../components/ui";
+import { ForecastCard } from "../components/ForecastCard";
+import { Card, Change, ErrorState, FreshnessBadge, InfoTip, Loading, Segmented } from "../components/ui";
 import { daysAgoIso, formatCompact, formatNumber, formatPct, formatPrice, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
 import { api, research, type Instrument, type Quote, type Timeframe } from "../services/api";
 
@@ -149,12 +150,9 @@ export function InstrumentDetail() {
             </>
           )}
         </Card>
-        <div className="space-y-6">
-          <Card title="Forecast"><Planned title="Horizon forecasts & distribution" phase="Phase 3">
-            Code-based models with prediction intervals, model version and out-of-sample calibration.</Planned></Card>
-          <ResearchCard instrumentId={id} />
-        </div>
+        <ResearchCard instrumentId={id} />
       </div>
+      <ForecastCard instrumentId={id} />
       <NewsCard instrumentId={id} />
     </div>
   );

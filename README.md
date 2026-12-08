@@ -6,7 +6,7 @@ AI-assisted, quantitative-first market research and decision-support platform. F
 [`MarketLens_Project_Specification.md`](MarketLens_Project_Specification.md). Plan, status and roadmap:
 [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
-> **Current status: Phase 3 in progress** (quantitative forecasting backend done; forecast UI next) plus real
+> **Current status: Phase 3 done** (walk-forward quantitative forecasts, calibration, performance page) plus real
 > market-data providers (Massive, Marketstack, Pyth Pro, Alpha Vantage) configured in **Settings**. Without API keys
 > the deterministic **mock** provider serves **synthetic demo data**, and the UI says so. No outlook labels or trading.
 > Research software, not investment advice.
@@ -31,6 +31,13 @@ Phase 2:
   (every claim must quote its source verbatim; unsupported claims are removed and reported).
 - **Research workflow (LangGraph)**: technical and news branches run in parallel, with checkpointing (runs resume
   after a restart), live progress, failed agents shown as failed, partial reports, validation checks and evidence.
+
+Phase 3:
+- **Forecasts** for 1d, 5d, 10d, 30d, 90d and 6m: median return, 80% range, P(return > 0) and volatility per model
+  (random-walk baseline, historical drift, ridge on technical features), each with its out-of-sample status.
+  A model is primary only if it is *validated* against the baseline; otherwise the baseline is shown and the reason given.
+- **Forecast Performance** page: pooled walk-forward metrics (Brier, log loss, 80% coverage, direction hit rate, MAE),
+  calibration curve and live outcomes of stored forecasts. Research reports include the forecasts and check them.
 
 ## Repository layout
 

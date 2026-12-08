@@ -181,8 +181,8 @@ def quant_forecast(db: Session, state: ResearchState) -> AgentOutcome | None:
         if primary is None:
             warnings.append(f"No forecast could be produced for {h}.")
         elif primary.calibration_status != "validated":
-            warnings.append(f"{h}: no model beat the random-walk baseline; the baseline "
-                            f"({primary.calibration_status}) is reported.")
+            note = "" if primary.calibration_status == "baseline" else                 f" (its own evaluation: {primary.calibration_status.replace('_', ' ')})"
+            warnings.append(f"{h}: no model beat the random-walk baseline, so the baseline is reported{note}.")
     return AgentOutcome(output={"forecasts": out}, warnings=warnings)
 
 
