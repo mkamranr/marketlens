@@ -265,7 +265,7 @@ def _quote_from_bars(db: Session, inst: Instrument) -> tuple[ProviderQuote, str]
                          freshness_status=freshness(last.provider_id, close_ts)), last.provider_id
 
 
-def get_quote(db: Session, inst: Instrument, commit: bool = True) -> QuoteOut:
+def get_quote(db: Session, inst: Instrument) -> QuoteOut:
     ensure_history(db, inst)  # cheap when nothing is due; purges and clears the cache if the source changed
     cache = get_cache()
     key = f"quote:{inst.id}"
@@ -282,8 +282,9 @@ def get_quote(db: Session, inst: Instrument, commit: bool = True) -> QuoteOut:
     db.add(MarketQuote(instrument_id=inst.id, price=pq.price, bid=pq.bid, ask=pq.ask, volume=pq.volume,
                        currency=pq.currency, market_timestamp=pq.market_timestamp, retrieved_at=now,
                        provider_id=provider_id, freshness_status=pq.freshness_status))
-    if commit:
-        db.commit()
+    # Commit now: a later provider fetch records its call in another session, which SQLite would block
+    # behind an open write transaction ("database is locked").
+    db.commit()
     quote = QuoteOut(
         instrument_id=inst.id, price=pq.price, previous_close=prev,
         change=None if prev is None else pq.price - prev,
@@ -346,7 +347,7 @@ def snapshot(db: Session, asset_classes: list[str] | None = None, spark_points: 
     items = []
     for inst in db.scalars(stmt.order_by(Instrument.asset_class, Instrument.symbol)):
         try:
-            quote = get_quote(db, inst, commit=False)
+            quote = get_quote(db, inst)
         except DataUnavailable:
             continue  # real provider not synced yet
         closes = db.scalars(select(MarketBar.close).where(
@@ -354,7 +355,6 @@ def snapshot(db: Session, asset_classes: list[str] | None = None, spark_points: 
             .order_by(MarketBar.timestamp.desc()).limit(spark_points)).all()
         items.append(SnapshotItem(instrument=InstrumentOut.model_validate(inst), quote=quote,
                                   sparkline=list(reversed(closes))))
-    db.commit()  # one commit for all persisted quotes
     return items
 
 

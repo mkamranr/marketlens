@@ -62,16 +62,6 @@ export function FreshnessBadge({ status }: { status: string }) {
   );
 }
 
-export function Planned({ title, phase, children }: { title: string; phase: string; children?: ReactNode }) {
-  return (
-    <div className="rounded-xl border border-dashed border-ink-600 p-6 text-center">
-      <p className="text-sm font-semibold text-slate-200">{title}</p>
-      <p className="mt-1 text-xs uppercase tracking-wide text-accent-soft">Planned — {phase}</p>
-      {children && <p className="mx-auto mt-2 max-w-md text-sm text-ink-400">{children}</p>}
-    </div>
-  );
-}
-
 export function Loading({ label = "Loading…" }: { label?: string }) {
   return <p role="status" className="animate-pulse py-6 text-center text-sm text-ink-400">{label}</p>;
 }

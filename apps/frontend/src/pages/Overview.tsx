@@ -3,9 +3,11 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { AreaChart } from "../components/Charts";
 import { Sparkline } from "../components/Sparkline";
-import { Card, Change, ErrorState, FreshnessBadge, Loading, Planned, Segmented } from "../components/ui";
+import { modelLabel, StatusTag } from "../components/Forecasts";
+import { OutlookBadge } from "../components/ReportSections";
+import { Card, Change, ErrorState, FreshnessBadge, Loading, Segmented } from "../components/ui";
 import { daysAgoIso, formatCompact, formatPrice, formatUtc, priceUnit } from "../lib/format";
-import { api, type SnapshotItem } from "../services/api";
+import { api, forecasts, research, type SnapshotItem } from "../services/api";
 
 type Range = "1M" | "3M" | "1Y" | "ALL";
 const RANGE_DAYS: Record<Range, number | null> = { "1M": 31, "3M": 92, "1Y": 366, ALL: null };
@@ -76,6 +78,71 @@ function DataStatusCard() {
   );
 }
 
+function LatestResearchCard() {
+  const { data, error, isLoading } = useQuery({ queryKey: ["reports", ""], queryFn: () => research.reports() });
+  // Newest report per instrument (the list is newest first).
+  const latest = (data ?? []).filter((r, i, all) => all.findIndex((x) => x.instrument_id === r.instrument_id) === i).slice(0, 5);
+  return (
+    <Card title="Latest research" actions={<Link to="/reports" className="text-xs text-accent-soft hover:underline">All reports</Link>}>
+      {isLoading ? <Loading /> : error ? <ErrorState error={error} /> : latest.length === 0 ? (
+        <p className="text-sm text-ink-400">No research yet. <Link to="/research" className="underline">Start a research run</Link>.</p>
+      ) : (
+        <ul className="divide-y divide-ink-700">
+          {latest.map((r) => (
+            <li key={r.run_id} className="py-2.5 first:pt-0">
+              <div className="flex items-baseline justify-between gap-2">
+                <Link to={`/research/${r.run_id}`} className="font-semibold hover:underline">{r.symbol}</Link>
+                <span className="text-[11px] text-ink-400">{formatUtc(r.generated_at)}</span>
+              </div>
+              {r.outlooks.length ? (
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {r.outlooks.map((o) => (
+                    <span key={o.horizon} className="flex items-center gap-1">
+                      <span className="text-xs text-ink-400">{o.horizon}</span>
+                      <OutlookBadge label={o.label} text={o.label_text} />
+                    </span>
+                  ))}
+                </div>
+              ) : <p className="text-xs text-ink-400">No outlook in this report</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function ForecastModelsCard() {
+  const { data, error, isLoading } = useQuery({ queryKey: ["forecast-performance", "overview-5d"], queryFn: () => forecasts.performance("5d") });
+  const rows = (data?.backtest ?? []).filter((r) => r.horizon === "5d");
+  return (
+    <Card title="Forecast performance"
+      actions={<Link to="/forecast-performance" className="text-xs text-accent-soft hover:underline">Details</Link>}>
+      {isLoading ? <Loading /> : error ? <ErrorState error={error} /> : rows.length === 0 ? (
+        <p className="text-sm text-ink-400">No backtest yet. Models are evaluated walk-forward against the random-walk baseline.</p>
+      ) : (
+        <>
+          <p className="mb-2 text-xs text-ink-400">Walk-forward backtest · 5-day horizon</p>
+          <ul className="space-y-2.5">
+            {rows.map((r) => (
+              <li key={r.model_id} className="flex items-center justify-between gap-3 text-sm">
+                <div>
+                  <p className="font-medium">{modelLabel(r.model_id)}</p>
+                  <p className="text-xs text-ink-400">
+                    {r.n} forecasts{r.directional_accuracy != null && ` · direction hit ${(r.directional_accuracy * 100).toFixed(1)}%`}
+                  </p>
+                </div>
+                <StatusTag status={r.status} reason={r.status_reason} />
+              </li>
+            ))}
+          </ul>
+          <p className="mt-3 text-[11px] text-ink-400">Updated {formatUtc(data!.generated_at)}</p>
+        </>
+      )}
+    </Card>
+  );
+}
+
 export function Overview() {
   const { data, error, isLoading } = useQuery({
     queryKey: ["snapshot", "overview"],
@@ -99,24 +166,12 @@ export function Overview() {
 
       <div className="grid gap-6 lg:grid-cols-3">
         {spx && <MarketOverviewChart item={spx} />}
-        <Card title="Top insights">
-          <Planned title="Research insights" phase="Phase 4">
-            Bullish and bearish findings will appear here once the multi-agent research workflow and
-            quantitative forecasts are implemented and evaluated.
-          </Planned>
-        </Card>
+        <LatestResearchCard />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
+      <div className="grid gap-6 lg:grid-cols-2">
         <DataStatusCard />
-        <Card title="Upcoming high-impact events">
-          <Planned title="Event calendar" phase="Phase 2">Earnings, macro releases and other scheduled events.</Planned>
-        </Card>
-        <Card title="Forecast performance">
-          <Planned title="Out-of-sample track record" phase="Phase 3">
-            Directional accuracy, calibration and interval coverage of past forecasts.
-          </Planned>
-        </Card>
+        <ForecastModelsCard />
       </div>
     </div>
   );

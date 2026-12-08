@@ -1,246 +1,321 @@
-# MarketLens
+<div align="center">
 
-*See the signals. Understand the risks. Make informed decisions.*
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+  <img src="docs/assets/logo-light.svg" alt="MarketLens" width="380">
+</picture>
 
-AI-assisted, quantitative-first market research and decision-support platform. Full requirements:
-[`MarketLens_Project_Specification.md`](MarketLens_Project_Specification.md). Plan, status and roadmap:
-[`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
+### Self-hosted, evidence-first market research — AI agents that explain, never guess.
 
-> **Current status: Phase 4 done** (full multi-agent research with a rule-based outlook, risk, zones, contrarian
-> review and the complete report) on top of walk-forward forecasts and real market-data providers (Massive,
-> Marketstack, Pyth Pro, Alpha Vantage) configured in **Settings**. Without API keys the deterministic **mock**
-> provider serves **synthetic demo data**, the UI says so, and the outlook label is withheld. No trading.
-> Research software, not investment advice.
+Research stocks, ETFs, indices, crypto, forex and commodities with a team of AI agents whose every
+number comes from code, every claim cites its source, and whose outlook follows published rules.
 
-## What works
+[![License: MIT](https://img.shields.io/badge/license-MIT-34d399?style=flat-square)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.162-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-multi--agent-1c3c3c?style=flat-square&logo=langchain&logoColor=white)](https://langchain-ai.github.io/langgraph/)
+[![React](https://img.shields.io/badge/React-19-61dafb?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-TimescaleDB-4169e1?style=flat-square&logo=postgresql&logoColor=white)](https://www.timescale.com/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ed?style=flat-square&logo=docker&logoColor=white)](https://docs.docker.com/compose/)
+[![Local LLMs](https://img.shields.io/badge/LLM-vLLM%20%7C%20Ollama%20%7C%20OpenAI--compatible-8b7ff0?style=flat-square)](#connect-your-llm)
 
-- Instrument registry (18 seeded instruments across equities, ETFs, indices, crypto, forex, commodities) and search
-- Provider adapter interface (`app/providers/base.py`) with a mock provider routed per asset class (`config/providers.yaml`)
-- OHLCV ingestion with normalization (UTC, de-duplication, ordering, OHLC sanity checks) into `market_bars`
-- History API with daily / weekly / monthly bars, quotes with explicit freshness labels and market status
-- Technical indicators computed in code: SMA, EMA, RSI, MACD, Bollinger, ATR, ADX, OBV, volatility, momentum, trend regime
-- React UI: overview dashboard, markets table, instrument detail with candlestick/volume chart, overlays and indicators
-- JSON structured logs with `x-request-id`, health endpoint, Alembic migrations, Docker Compose
+[Features](#features) · [Screenshots](#screenshots) · [Quick start](#quick-start) · [Docker](#run-with-docker) ·
+[Configuration](#configuration) · [How it works](#how-it-works) · [Operations](docs/RUNBOOK.md)
 
-Phase 2:
-- **LLM gateway**: OpenAI-compatible (vLLM, OpenRouter, LM Studio…), Ollama and a mock backend. Providers, models and
-  per-agent routing are configured at runtime in **Settings**; API keys are encrypted at rest and never returned.
-  Every LLM response is validated against a typed schema, with retry and optional fallback provider.
-- **News**: allow-listed sources only (`config/news.yaml`): demo feed, official RSS/Atom feeds and offline
-  `.7z` bundles of parquet files. De-duplicated by canonical URL, linked to instruments by symbol/alias.
-- **Agents**: technical explanation (values come from code; invented numbers are rejected) and news analysis
-  (every claim must quote its source verbatim; unsupported claims are removed and reported).
-- **Research workflow (LangGraph)**: technical and news branches run in parallel, with checkpointing (runs resume
-  after a restart), live progress, failed agents shown as failed, partial reports, validation checks and evidence.
+</div>
 
-Phase 3:
-- **Forecasts** for 1d, 5d, 10d, 30d, 90d and 6m: median return, 80% range, P(return > 0) and volatility per model
-  (random-walk baseline, historical drift, ridge on technical features), each with its out-of-sample status.
-  A model is primary only if it is *validated* against the baseline; otherwise the baseline is shown and the reason given.
-- **Forecast Performance** page: pooled walk-forward metrics (Brier, log loss, 80% coverage, direction hit rate, MAE),
-  calibration curve and live outcomes of stored forecasts. Research reports include the forecasts and check them.
+---
 
-Phase 4:
-- **Research graph** (16 steps): technical, historical analogues, forecasts, fundamentals, correlation and news run in
-  parallel; macro/geopolitical and sector analysis follow news gathering; then risk assessment, contrarian review,
-  validation (critical vs warning checks, look-ahead checks), synthesis and the report. *Quick* mode runs price,
-  technicals, forecasts, news and risk only; steps that do not apply (fundamentals for crypto) are marked skipped.
-- **Outlook per horizon** decided by fixed, published rules (`app/quantitative/outlook.py`): trend, validated forecast,
-  analogues, material news and downside risk. Conflicting evidence moves the label toward neutral; it is withheld as
-  *Insufficient evidence* when data is synthetic or stale, validation fails or too little can be scored. LLMs explain
-  but never set the label. Probability, interval, evidence quality, calibration and completeness are shown separately.
-- **Fundamentals** from SEC EDGAR XBRL filings (latest 10-K; P/E, price/sales and market cap computed from the latest
-  close) and **US macro series** from Alpha Vantage (cached in `reference_snapshots`, 7 / 3 days), risk metrics
-  (volatility, drawdown, VaR/ES, liquidity), benchmark correlation/beta, analytical zones with methodology,
-  invalidation and uncertainty. Every LLM factor must cite a data series or quote an article; contrarian challenges
-  must cite existing findings.
-- **Reports** page listing finished runs with their outlook, validation and data freshness.
+## What is MarketLens?
 
-Phase 5:
-- **Accounts and roles**: local accounts (argon2id), server-side sessions in an httpOnly cookie, login throttling.
-  Roles: *readonly* (view) < *standard* (+ watchlists, alerts) < *analyst* (+ run research and forecasts) < *admin*
-  (+ Settings). The first admin comes from `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD`; admins add users in
-  **Settings → Users** (users choose their own password at first sign-in).
-- **Watchlists** with latest price, freshness and research outlook per instrument; add from the instrument page.
-- **Alerts** (in-app): price closes above/below, stale data, research outlook change, high-materiality news. Each
-  notification shows its trigger condition, time and a link; price/stale alerts fire once and re-arm when cleared.
-  The creator of a research run is notified when it finishes.
-- **Scheduler** inside the backend (**Settings → Schedules**): market-data sync, news sync, alert checks, forecast
-  outcome scoring, cleanup, and optional daily quick research for watched instruments. Every run is recorded.
-- **Usage & cost**: LLM tokens per model with cost from admin-entered prices, research runs per user, provider calls.
-- **Research history** on the instrument page, marking horizons whose outlook changed since the previous report.
+MarketLens is a research and decision-support platform for financial markets that you run on your own
+infrastructure. Ask it to research an instrument and a team of specialised agents analyses price action,
+historical patterns, statistical forecasts, company fundamentals, news, macro and sector context, correlations and
+risk — then a contrarian agent challenges the thesis, a validator checks the evidence, and you get a structured,
+fully cited report with an outlook for each time horizon.
 
-Phase 6 (production hardening):
-- **Live agent workflow chart** on each research run: steps as a left-to-right flowchart (parallel agents stacked),
-  showing which step is running, done, waiting, failed or skipped, with timings and the model used.
-- **Research worker** (`python -m app.worker`, `RESEARCH_EXECUTOR=worker`): research and scheduled jobs run outside
-  the API; runs are claimed atomically and resume from checkpoints after a restart. Compose runs it as `worker`.
-- **Exchange holiday calendars** (NYSE calendar for US listings and futures) for market status, data top-ups and
-  forecast target dates.
-- **Monitoring**: Prometheus `/metrics` (HTTP traffic, research runs and queue, worker liveness, job results),
-  enabled with `METRICS_TOKEN`; worker status in Settings → System & audit.
-- **Security**: security headers (API and nginx CSP), cross-site write requests refused, dependency audit clean
-  (FastAPI/Starlette and Vitest upgraded).
-- **Backup/restore** scripts (`infra/scripts/backup.sh`, `restore.sh`; SQLite: `app.scripts.backup_sqlite`) and an
-  operations **runbook** (`docs/RUNBOOK.md`): deployment, upgrades, monitoring, provider failures, recovery.
+It is built for analysts, researchers and individual investors who want **AI-assisted analysis they can check**,
+not opaque buy/sell signals.
 
-## Repository layout
+> [!IMPORTANT]
+> MarketLens is a research tool. It does not give investment advice, place trades or promise returns.
+> Forecasts are uncertain, and the app says so explicitly.
 
-```
-apps/backend/    FastAPI + SQLAlchemy + Alembic (Python ≥3.10)
-apps/frontend/   React + TypeScript + Vite + Tailwind + Lightweight Charts
-config/          providers.yaml, instruments.seed.yaml
-infra/docker/    Dockerfiles, nginx config
-docs/            implementation plan and roadmap
-```
+## Why MarketLens is different
 
-## 1. Run Postgres + Redis on the server
+Most "AI trading" tools let a language model produce the answer. MarketLens inverts that:
 
-```bash
-# on the server, in a checkout of this repo
-cp .env.example .env          # set POSTGRES_PASSWORD and REDIS_PASSWORD
-docker compose up -d          # starts postgres (TimescaleDB) and redis only
-docker compose ps             # both should become "healthy"
-```
+| | Typical AI market tools | MarketLens |
+|---|---|---|
+| **Numbers** | Generated by the LLM, sometimes invented | Calculated in code (indicators, risk, forecasts); numbers the LLM repeats are checked against the data |
+| **The verdict** | The model's opinion | Fixed, published rules over code-calculated evidence; the LLM only explains |
+| **Uncertainty** | Confident labels regardless of data | Outlook is *withheld* when data is stale, synthetic or contradictory; evidence quality shown separately |
+| **Forecasts** | Unvalidated predictions | Walk-forward validated against a random-walk baseline; a model is used only if it beats it |
+| **Sources** | Vague or missing | Every claim cites a data series or quotes the article verbatim; unsupported claims are removed |
+| **Privacy** | Your queries go to a vendor | Self-hosted; works with your own vLLM or Ollama server — data stays on your infrastructure |
+| **Transparency** | Black box | Live view of every agent, audit log of every change, methodology in every report |
 
-By default the ports bind to `127.0.0.1` on the server. Reach them from your PC with an SSH tunnel:
+## Features
 
-```bash
-ssh -N -L 5432:localhost:5432 -L 6379:localhost:6379 user@your-server
-```
+**Research**
+- **16-step multi-agent workflow** (LangGraph): technical, historical analogues, quantitative forecasts,
+  fundamentals, correlation, news, macro/geopolitics, sector, risk, contrarian review, validation and synthesis.
+- **Live agent workflow view** — watch agents hand off to each other as a flowchart: running, done, waiting, failed.
+- **Outlook per horizon** (1 day to 6 months) with evidence quality, probability ranges and analytical zones.
+- **Resumable runs** — checkpointed, so a restart continues where it stopped; partial results are kept and labelled.
 
-(Alternatively set `POSTGRES_BIND=0.0.0.0` / `REDIS_BIND=0.0.0.0` and restrict access with a firewall.)
+**Markets and data**
+- Stocks, ETFs, indices, crypto, forex and commodities with candlestick charts, overlays and 10+ indicators.
+- Pluggable data providers with per-asset-class routing, fallbacks, rate budgets and freshness labels
+  (Massive, Marketstack, Pyth Pro, Alpha Vantage; SEC EDGAR fundamentals; RSS and offline news bundles).
+- A built-in **demo mode** with clearly labelled synthetic data, so you can explore without any API keys.
 
-## 2. Local development (this PC)
+**Forecasting**
+- Random-walk baseline, historical drift and ridge regression on technical features, evaluated walk-forward (Brier score, calibration, interval coverage,
+  direction accuracy) with a public **forecast performance** dashboard and live outcome tracking.
 
-Create `.env` in the repo root with `DATABASE_URL` / `REDIS_URL` pointing at the tunnel (see `.env.example`).
-No server handy? Use `DATABASE_URL=sqlite:///./marketlens.db` and leave `REDIS_URL` empty.
+**Monitoring**
+- **Watchlists** with latest price, data freshness and research outlook.
+- **Alerts** — price thresholds, outlook changes, high-materiality news and stale data — as in-app notifications.
+- **Scheduler** for data sync, news collection, alert checks and forecast scoring.
+
+**Administration**
+- Local accounts with roles (read-only, standard, analyst, admin), secure sessions and login throttling.
+- Settings console for data providers, LLM providers and per-agent model routing, users, schedules, usage and cost.
+- Encrypted API keys, full audit log, Prometheus metrics, backup/restore scripts and an operations runbook.
+
+## Screenshots
+
+<p align="center">
+  <b>Live agent workflow</b> — every research step, its status, timing and whether it used the language model<br>
+  <img src="docs/screenshots/research-workflow.jpg" alt="Research agents working as a left-to-right flowchart" width="900">
+</p>
+
+| | |
+|:---:|:---:|
+| **Market overview**<br><img src="docs/screenshots/overview.jpg" alt="Market overview dashboard" width="440"> | **Markets**<br><img src="docs/screenshots/markets.jpg" alt="All instruments grouped by asset class" width="440"> |
+| **Watchlists**<br><img src="docs/screenshots/watchlists.jpg" alt="Watchlists with latest research outlooks" width="440"> | **Forecast performance**<br><img src="docs/screenshots/forecast-performance.jpg" alt="Walk-forward backtest and calibration" width="440"> |
+
+<sub>Screenshots use the built-in demo data provider; prices shown are synthetic.</sub>
+
+## Quick start
+
+Run MarketLens locally in a Python virtual environment with SQLite — no Docker or API keys needed.
+
+**Requirements:** Python 3.10+, Node.js 20+, Git.
 
 ```bash
-# backend
+git clone https://github.com/mkamranr/marketlens.git
+cd marketlens
+```
+
+**1. Backend** (terminal 1)
+
+```bash
 cd apps/backend
 python -m venv .venv
-.venv/Scripts/python -m pip install -e ".[dev]"     # Linux/macOS: .venv/bin/python
-.venv/Scripts/python -m alembic upgrade head
-.venv/Scripts/python -m app.scripts.seed            # idempotent; backfills demo history
-# first start only: creates the first admin account when no user exists
-INITIAL_ADMIN_EMAIL=you@example.com INITIAL_ADMIN_PASSWORD='at-least-10-chars' \
-  .venv/Scripts/python -m uvicorn app.main:app --reload --port 8000
-# API docs: http://localhost:8000/docs
 
-# frontend (Node 20+)
-cd apps/frontend
-npm install
-npm run dev                                          # http://localhost:5173 (proxies /api to :8000)
+# Windows
+.venv\Scripts\activate
+# macOS / Linux
+source .venv/bin/activate
+
+pip install -e ".[dev]"
+
+# Local configuration: SQLite database and your first admin account
+export DATABASE_URL=sqlite:///./marketlens.db          # Windows PowerShell: $env:DATABASE_URL="sqlite:///./marketlens.db"
+export MARKETLENS_SECRET_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
+export INITIAL_ADMIN_EMAIL=admin@example.com
+export INITIAL_ADMIN_PASSWORD='choose-a-strong-password'
+
+alembic upgrade head                 # create the database schema
+python -m app.scripts.seed           # load instruments and demo history
+uvicorn app.main:app --port 8000     # API docs at http://localhost:8000/docs
 ```
 
-## 3. Deploy the full stack on the server
+> [!TIP]
+> Instead of exporting variables every time, put them in a `.env` file in the repository root
+> (see [`.env.example`](.env.example)). Keep `MARKETLENS_SECRET_KEY` stable: it encrypts the API keys you store.
+
+**2. Frontend** (terminal 2)
+
+```bash
+cd apps/frontend
+npm install
+npm run dev                          # http://localhost:5173
+```
+
+**3. Sign in** at <http://localhost:5173> with the admin email and password you set, then follow
+[First steps](#first-steps). The initial admin account is created only when the database has no users.
+
+## Run with Docker
+
+The Compose stack runs PostgreSQL (TimescaleDB), Redis, the API, a research worker and the web app behind nginx.
+
+**Requirements:** Docker Engine 24+ with the Compose plugin.
+
+```bash
+git clone https://github.com/mkamranr/marketlens.git
+cd marketlens
+cp .env.example .env
+```
+
+Edit `.env` and set at least:
+
+| Variable | Value |
+|---|---|
+| `POSTGRES_PASSWORD`, `REDIS_PASSWORD` | Strong random passwords |
+| `MARKETLENS_SECRET_KEY` | `openssl rand -hex 32` — keep it safe; it encrypts stored API keys |
+| `INITIAL_ADMIN_EMAIL`, `INITIAL_ADMIN_PASSWORD` | Your first administrator account |
+| `COOKIE_SECURE` | `true` when the site is served over HTTPS |
+
+Then start everything:
 
 ```bash
 docker compose --profile app up -d --build
-# UI: http://server:8080   API health: http://server:8080/api/v1/health
+docker compose ps                    # wait until "backend" is healthy
 ```
 
-The backend container runs migrations and the (idempotent) seed on start.
+Open `http://<your-server>:8080` (change with `FRONTEND_PORT`). The backend applies database migrations and loads
+instruments on start.
 
-## Configure market data (Settings page)
+| Service | Purpose |
+|---|---|
+| `frontend` | Web app (nginx), proxies `/api` to the backend |
+| `backend` | REST API |
+| `worker` | Executes research runs and scheduled jobs |
+| `postgres` | TimescaleDB / PostgreSQL — all application data |
+| `redis` | Cache |
 
-1. Set `MARKETLENS_SECRET_KEY`, sign in as an admin, open **Settings -> Market data providers**.
-2. For each provider press **Configure**, paste the API key (stored encrypted, never shown again), **Enable**, then **Test**.
-   Alternatively set `MASSIVE_API_KEY`, `MARKETSTACK_API_KEY`, `PYTH_PRO_API_KEY`, `ALPHAVANTAGE_API_KEY` in the environment.
-3. **Market data routing** picks a primary and a fallback provider per asset class. Defaults:
+Upgrading is `git pull && docker compose --profile app up -d --build`. For backups, monitoring and recovery
+procedures see the **[operations runbook](docs/RUNBOOK.md)**.
 
-| Asset class | Primary | Fallback | Notes |
-|---|---|---|---|
-| Stocks, ETFs | Massive (free: US stocks, EOD, 2 years, 5 calls/min) | Marketstack (free: 100 calls/month) | |
-| Crypto, forex | Pyth Pro (daily bars from `/history`) | Alpha Vantage (free: 25 calls/day) | |
-| Commodities | Pyth Pro for gold (`Metal.XAU/USD`) | Alpha Vantage for WTI (`WTI` series) | WTI is one daily price (open = high = low = close) |
-| Indices | demo data | | no free source of official SPX/NDX/DJI levels |
+> [!NOTE]
+> To reach an LLM server running on the Docker host, use `http://host.docker.internal:<port>` as its base URL.
 
-How it behaves:
-- Each provider's request budget (per minute/day/month, editable) is enforced from a call log that survives restarts.
-  A fallback is used only when a provider **errors**, never because a budget is exhausted, so Marketstack's monthly
-  quota is not burned by Massive's per-minute limit.
-- Data is end-of-day: the quote is the last completed session. Providers are called only when a newer session should
-  exist (at most hourly per instrument from page views, plus a background top-up every `MARKET_SYNC_INTERVAL_MINUTES`).
-  **Sync now** triggers the background top-up immediately.
-- When an instrument switches between demo and real data, its stored bars, quotes and model evaluations are replaced;
-  synthetic and real prices are never mixed. Each bar records the provider that supplied it.
-- API keys are sent in headers where the vendor allows it (Massive, Pyth); Marketstack and Alpha Vantage only accept
-  query parameters, so HTTP client request logging is disabled to keep keys out of logs.
-- With 2 years of Massive history (~500 sessions), forecast backtests report `insufficient_data` and use the random-walk
-  baseline until more history accumulates; thresholds are intentionally not relaxed.
+## First steps
 
-## Configure your LLM (Settings page)
+After signing in as an administrator, open **Settings**:
 
-1. Set `MARKETLENS_SECRET_KEY` in `.env` and restart the backend.
-2. Sign in as an admin, open **Settings → LLM & agents**, click **Add provider**:
-   - vLLM / LM Studio / OpenRouter → type *OpenAI-compatible*, base URL like `http://your-server:8000/v1`
-   - Ollama → type *Ollama*, base URL like `http://your-server:11434`
-   - From inside Docker, an LLM on the same host is reachable at `http://host.docker.internal:<port>`.
-3. Press **Test**: the models the server reports are registered automatically.
-4. Under **Agents**, pick the provider and model for every agent (technical, news, fundamental, macro, sector,
-   contrarian, synthesis). Settings warns about agents routed to a missing or disabled provider.
-5. For a self-hosted reasoning model (e.g. Qwen3 on vLLM), edit the provider: set **Thinking** to *Off* for much
-   faster answers (sent as `chat_template_kwargs.enable_thinking`; Ollama: `think`), limit **Max simultaneous
-   requests** to 1–2 on a single GPU, and raise the **Timeout** if needed. Timed-out requests are not retried.
+1. **Data sources** — add API keys for the market-data providers you use and set the routing per asset class.
+   Without keys, MarketLens runs on clearly labelled demo data. Enter an SEC EDGAR contact (`Name email`) to enable
+   US company fundamentals.
+2. **LLM & agents** — add your LLM server, press **Test** to discover its models, and assign a model to each agent.
+3. **Users** — invite colleagues with the role they need.
+4. **Schedules** — review the background jobs (data sync, news, alerts, forecast scoring).
 
-Until then the **mock LLM** is used and every report says so.
+Then search for an instrument, open it, and press **Run research**.
 
-## News bundles
+### Connect your LLM
 
-Drop files named `news_bundle_YYYY_MM_DD_HH_MM.7z` (1–3 parquet files each, columns as in the RSS collector:
-`id, title, url, summary, content, published, collected_at, publisher_name, language, keywords, …`) into the bundle
-folder (`NEWS_BUNDLE_HOST_DIR` for Docker, `NEWS_BUNDLE_DIR` for local dev). They are imported on the next research run
-or via **Settings → News sources → Sync now**; each bundle is processed once. Timestamps without a timezone are read as
-UTC (`config/news.yaml`). Only a 1,500-character excerpt of each article is stored. Disable the `mock-news` demo source
-in `config/news.yaml` for production.
+| Server | Provider type | Base URL example |
+|---|---|---|
+| vLLM, LM Studio, OpenRouter, any OpenAI-compatible API | OpenAI-compatible | `http://your-server:8000/v1` |
+| Ollama | Ollama | `http://your-server:11434` |
 
-## Operations
+For self-hosted reasoning models (for example Qwen3 on vLLM), set **Thinking** to *Off* for much faster answers,
+and limit **Max simultaneous requests** to 1–2 on a single GPU. Each agent can have a fallback model.
 
-See [docs/RUNBOOK.md](docs/RUNBOOK.md): deployment, upgrades, monitoring and alerts, backup/restore, provider
-failures, worker and scheduler, security operations and an incident checklist.
+## Configuration
 
-## Tests
+All settings are environment variables (or a `.env` file). The most important ones:
+
+| Variable | Default | Description |
+|---|---|---|
+| `DATABASE_URL` | `sqlite:///./marketlens.db` | SQLAlchemy URL; PostgreSQL recommended for production |
+| `REDIS_URL` | *(empty)* | Optional cache; in-memory cache when empty |
+| `MARKETLENS_SECRET_KEY` | — | Encrypts API keys stored through Settings |
+| `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD` | — | First admin, created only when no user exists |
+| `COOKIE_SECURE` | `false` | Send the session cookie over HTTPS only |
+| `RESEARCH_EXECUTOR` | `inline` | `inline` (inside the API) or `worker` (separate process; used by Compose) |
+| `WORKER_CONCURRENCY` | `2` | Research runs a worker executes at the same time |
+| `SCHEDULER_ENABLED` | `true` | Background jobs (sync, alerts, scoring, cleanup) |
+| `METRICS_TOKEN` | — | Enables Prometheus `/metrics` with this bearer token |
+| `ADMIN_API_TOKEN` | — | Optional bearer token for scripts calling the admin API |
+| `CORS_ORIGINS` | `["http://localhost:5173"]` | Allowed browser origins |
+
+Market-data keys can be entered (encrypted) in Settings or supplied as `MASSIVE_API_KEY`, `MARKETSTACK_API_KEY`,
+`PYTH_PRO_API_KEY`, `ALPHAVANTAGE_API_KEY` and `SEC_USER_AGENT`. See [`.env.example`](.env.example) for the full list.
+
+### Roles
+
+| Role | Can |
+|---|---|
+| Read-only | View markets, research reports and forecast performance |
+| Standard | Plus watchlists and alerts |
+| Analyst | Plus run research and generate forecasts |
+| Admin | Plus settings, users, schedules and usage |
+
+## How it works
+
+```mermaid
+flowchart LR
+    UI["Web app<br/>React + TypeScript"] -->|REST + session cookie| API["API<br/>FastAPI"]
+    API --> DB[("PostgreSQL<br/>TimescaleDB")]
+    API --> Cache[("Redis")]
+    API -->|queue| Worker["Research worker<br/>LangGraph agents"]
+    Worker --> DB
+    Worker --> LLM["Your LLM<br/>vLLM · Ollama · OpenAI-compatible"]
+    Worker --> Data["Market data · SEC EDGAR<br/>news · macro"]
+```
+
+A research run follows a fixed graph. Code-only steps (market data, analogues, forecasts, correlation, risk,
+validation) produce the evidence; LLM agents explain it and must cite it; a contrarian agent challenges it; and the
+outlook label is computed by transparent rules — so the same evidence always produces the same label.
+
+```mermaid
+flowchart LR
+    V[Validate] --> M[Market data]
+    M --> T[Technical] & A[Analogues] & F[Forecasts] & FU[Fundamentals] & C[Correlation] & N[News search]
+    N --> NA[News analysis] & MA[Macro] & S[Sector]
+    T & A & F & FU & C & NA & MA & S --> R[Risk]
+    R --> CR[Contrarian review] --> VA[Validation] --> SY[Synthesis] --> RP[Report]
+```
+
+**Tech stack:** Python, FastAPI, SQLAlchemy, Alembic, LangGraph, pandas/NumPy · React 19, TypeScript,
+Vite, Tailwind CSS, TanStack Query, Lightweight Charts · PostgreSQL/TimescaleDB, Redis · Docker Compose, nginx,
+Prometheus metrics.
+
+## Project structure
+
+```
+marketlens/
+├── apps/
+│   ├── backend/          FastAPI app, agents, research graph, providers, forecasting, tests
+│   └── frontend/         React web app
+├── config/               Instruments, data providers, news sources, LLM routing defaults
+├── docs/                 Operations runbook, design notes, assets
+├── infra/                Dockerfiles, nginx config, backup/restore scripts
+├── docker-compose.yml
+└── .env.example
+```
+
+## Development
 
 ```bash
-cd apps/backend && .venv/Scripts/python -m pytest      # unit + API tests on a temporary SQLite DB, no network
-cd apps/frontend && npm test && npm run typecheck && npm run build
+# Backend tests (temporary SQLite database, no network access)
+cd apps/backend && pytest
+
+# Frontend type-check, tests and production build
+cd apps/frontend && npm run typecheck && npm test && npm run build
 ```
 
-## API (v1)
+Interactive API documentation is served at `http://localhost:8000/docs`.
 
-| Method | Path | Notes |
-|---|---|---|
-| GET | `/api/v1/health` | DB + cache status (the only endpoint without sign-in) |
-| GET | `/metrics` | Prometheus metrics; `Authorization: Bearer $METRICS_TOKEN` (disabled while unset) |
-| POST | `/api/v1/auth/login`, `/logout`, `/refresh`, `/password`; GET `/auth/me` | session cookie `ml_session` |
-| * | `/api/v1/watchlists[/{id}[/items[/{instrument_id}]]]` | own watchlists (standard+) |
-| * | `/api/v1/alerts[/{id}]`; GET `/notifications`, POST `/notifications/{id}/read`, `/notifications/read-all` | own alerts and notifications |
-| GET | `/api/v1/instruments/search?q=&asset_class=&limit=` | exact symbol matches ranked first |
-| GET | `/api/v1/instruments/{id}` | |
-| GET | `/api/v1/instruments/{id}/quote` | price, previous close, change, freshness, market status |
-| GET | `/api/v1/instruments/{id}/history?timeframe=1d\|1w\|1mo&start=&end=` | `start`/`end` must be timezone-aware ISO 8601 |
-| GET | `/api/v1/instruments/{id}/technicals?timeframe=` | latest values, series for overlays, trend regime + methodology |
-| GET | `/api/v1/market/snapshot?asset_class=` | quotes + 30-session sparklines |
-| GET | `/api/v1/system/data-status` | provider list, latest bar, bar count, demo mode |
-| GET | `/api/v1/instruments/{id}/news` | linked articles with source, timestamps, trust tier |
-| POST | `/api/v1/research` | `{instrument_id, mode, horizons}`; optional `Idempotency-Key` header; returns 202 |
-| GET | `/api/v1/research`, `/research/{id}`, `/progress`, `/report`, `/agents`, `/evidence` | run status, live steps, report, evidence |
-| POST | `/api/v1/research/{id}/retry` | new run for a failed/partial run |
-| GET/POST | `/api/v1/instruments/{id}/forecasts` | latest forecasts per horizon/model; POST `{horizons}` generates |
-| GET | `/api/v1/forecasts/{id}`, `/api/v1/forecasts/performance?horizon=&asset_class=` | forecast detail with evaluation; pooled backtest + live outcome metrics |
-| * | `/api/v1/admin/providers`, `/models`, `/agents`, `/news/*`, `/system/health`, `/audit-logs` | admin session, or `Authorization: Bearer $ADMIN_API_TOKEN` for scripts |
-| * | `/api/v1/admin/users`, `/schedules[/{job}[/run]]`, `/schedules/runs`, `/usage?days=`, PATCH `/models/{id}` | users, jobs, usage and model prices |
-| * | `/api/v1/admin/data-providers[/{id}[/test]]`, `/data-routing`, `/market-data/sync` | market-data keys, budgets, routing, sync |
-| POST | `/api/v1/admin/forecasts/backtest`, `/admin/forecasts/evaluate-outcomes` | re-run walk-forward evaluation; score due forecasts |
+## Limitations
 
-## Known limitations
+- Market data is end-of-day (daily bars); there is no intraday or real-time streaming.
+- Exchange holiday calendars cover US venues; other exchanges use weekends only.
+- Notifications are in-app (no email or webhooks yet).
+- Data quality depends on the providers and plans you configure; demo data is synthetic and always labelled.
 
-- Real providers are end-of-day only. The adapters follow the vendors' docs and are tested against simulated
-  responses, not yet against live accounts.
-- Daily bars only (weekly/monthly are resampled); no intraday data or VWAP.
-- Exchange calendars cover US venues (NYSE holidays); early closes are not modelled; other exchanges use weekends only.
-- Notifications are in-app only (no email/webhook). Set `COOKIE_SECURE=true` when serving over HTTPS.
-- Local development runs research inside the API (`RESEARCH_EXECUTOR=inline`); the Compose stack uses the worker.
-- Docker Compose files have not been run on this development PC (no Docker); verify on the server.
+## License
+
+Released under the [MIT License](LICENSE).
+
+## Disclaimer
+
+MarketLens is provided for research and educational purposes. It is not investment, financial, legal or tax
+advice. Outputs may be incomplete or wrong, market data may be delayed or inaccurate, and past performance does not
+predict future results. You are solely responsible for your decisions.

@@ -60,13 +60,12 @@ def _watchlist_view(db: Session, wl: Watchlist) -> dict:
     items = []
     for item, inst in rows:
         try:
-            quote = market_data.get_quote(db, inst, commit=False).model_dump(mode="json")
+            quote = market_data.get_quote(db, inst).model_dump(mode="json")
         except DataUnavailable:
             quote = None
         items.append({"instrument": {"id": inst.id, "symbol": inst.symbol, "name": inst.name,
                                      "asset_class": inst.asset_class, "currency": inst.currency},
                       "added_at": item.added_at, "quote": quote, "latest_research": _latest_outlook(db, inst.id)})
-    db.commit()
     return {"id": wl.id, "name": wl.name, "created_at": wl.created_at, "items": items}
 
 
