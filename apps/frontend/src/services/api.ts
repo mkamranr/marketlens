@@ -314,6 +314,30 @@ export interface SystemHealth {
   recent_agent_failures: { research_run_id: string; agent: string; error: string; at: string }[];
 }
 
+export type BudgetWindow = "per_minute" | "per_day" | "per_month";
+
+export interface DataProviderConfig {
+  id: string;
+  provider_type: string;
+  enabled: boolean;
+  description: string | null;
+  requires_api_key: boolean;
+  has_api_key: boolean | null;
+  api_key_source: "encrypted" | "env" | null;
+  credential_reference: string | null;
+  settings: { base_url?: string; channel?: string; history_days?: number; limits?: Partial<Record<BudgetWindow, number>> };
+  license: Record<string, string>;
+  usage: Record<BudgetWindow, number> | null;
+  last_error: string | null;
+  last_success_at: string | null;
+}
+
+export interface DataRouting {
+  routing: Record<string, string[]>;
+  serving: Record<string, string[]>;
+  available: string[];
+}
+
 const TOKEN_KEY = "marketlens.adminToken";
 export const adminToken = {
   get: () => sessionStorage.getItem(TOKEN_KEY) ?? "",
@@ -337,4 +361,11 @@ export const admin = {
   syncNews: () => adminSend<Record<string, unknown>>("POST", "/news/sync"),
   health: () => adminSend<SystemHealth>("GET", "/system/health"),
   auditLogs: () => adminSend<AuditEntry[]>("GET", "/audit-logs?limit=50"),
+  dataProviders: () => adminSend<DataProviderConfig[]>("GET", "/data-providers"),
+  updateDataProvider: (id: string, body: Record<string, unknown>) =>
+    adminSend<DataProviderConfig>("PATCH", `/data-providers/${id}`, body),
+  testDataProvider: (id: string) => adminSend<{ ok: boolean; detail: string }>("POST", `/data-providers/${id}/test`),
+  dataRouting: () => adminSend<DataRouting>("GET", "/data-routing"),
+  updateDataRouting: (routing: Record<string, string[]>) => adminSend<DataRouting>("PATCH", "/data-routing", { routing }),
+  syncMarketData: () => adminSend<{ status: string }>("POST", "/market-data/sync"),
 };

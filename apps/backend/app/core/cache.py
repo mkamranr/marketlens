@@ -45,6 +45,15 @@ class Cache:
             return
         self._local[key] = (time.monotonic() + ttl, raw)
 
+    def delete(self, key: str) -> None:
+        if self._redis:
+            try:
+                self._redis.delete(key)
+            except redis.RedisError:
+                log.warning("redis delete failed", exc_info=True)
+            return
+        self._local.pop(key, None)
+
     def ping(self) -> bool:
         if not self._redis:
             return True

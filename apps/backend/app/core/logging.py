@@ -33,6 +33,9 @@ def configure_logging(level: str) -> None:
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level)
+    # httpx logs full request URLs at INFO; some market-data APIs only accept the key as a query parameter.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 
 class RequestIdMiddleware(BaseHTTPMiddleware):

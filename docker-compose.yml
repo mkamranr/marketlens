@@ -50,6 +50,12 @@ services:
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-}          # unset = admin API disabled
       MARKETLENS_SECRET_KEY: ${MARKETLENS_SECRET_KEY:-}  # unset = API keys cannot be stored
       NEWS_BUNDLE_DIR: /data/news_bundles
+      MARKET_SYNC_INTERVAL_MINUTES: ${MARKET_SYNC_INTERVAL_MINUTES:-30}
+      # Optional: market-data keys can also be entered (encrypted) in Settings.
+      MASSIVE_API_KEY: ${MASSIVE_API_KEY:-}
+      MARKETSTACK_API_KEY: ${MARKETSTACK_API_KEY:-}
+      PYTH_PRO_API_KEY: ${PYTH_PRO_API_KEY:-}
+      ALPHAVANTAGE_API_KEY: ${ALPHAVANTAGE_API_KEY:-}
     volumes:
       - ${NEWS_BUNDLE_HOST_DIR:-./data/news_bundles}:/data/news_bundles:ro
     extra_hosts:

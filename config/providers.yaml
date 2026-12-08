@@ -1,21 +1,57 @@
-# Market-data provider configuration.
-# Provider selection is per asset class. Only the mock provider exists in Phase 1.
-# Real providers (Polygon, Tiingo, CoinGecko, ...) will be added as adapters implementing
-# app.providers.base.MarketDataProvider; credentials come from environment variables only.
+# Market-data provider configuration (defaults; admins override enabled flags, keys, limits and routing
+# in Settings, which are stored in the database).
+#
+# Credentials: never put keys here. Enter them in Settings (encrypted with MARKETLENS_SECRET_KEY) or set the
+# environment variable named by `credential_env`.
+#
+# Routing: per asset class, an ordered list of real providers. The first enabled provider that has a key
+# and supports the instrument is used; the next ones are fallbacks used only when a provider ERRORS (not
+# when its rate budget is exhausted). When no real provider is available the synthetic `mock` provider
+# is used and everything is labelled DEMO. Real and synthetic bars are never mixed for an instrument.
 
 providers:
   - id: mock
     type: mock
     enabled: true
     description: Deterministic synthetic data for development. NOT real market data.
-    license:
-      redistribution: none
-      delay: demo
+    license: {redistribution: none, delay: demo}
+
+  - id: massive
+    type: massive
+    enabled: false
+    description: Massive REST API - US stocks and ETFs, end-of-day aggregates (free plan, split-adjusted).
+    credential_env: MASSIVE_API_KEY
+    settings: {base_url: "https://api.massive.com", history_days: 730, limits: {per_minute: 5}}
+    license: {redistribution: none, delay: end_of_day, plan: free}
+
+  - id: marketstack
+    type: marketstack
+    enabled: false
+    description: Marketstack - end-of-day stock data. Free plan has 100 requests per month; fallback only.
+    credential_env: MARKETSTACK_API_KEY
+    settings: {base_url: "https://api.marketstack.com/v2", history_days: 365, limits: {per_month: 100, per_minute: 5}}
+    license: {redistribution: none, delay: end_of_day, plan: free}
+
+  - id: pyth
+    type: pyth
+    enabled: false
+    description: Pyth Pro - crypto, FX, metals and US equities; daily bars from the history endpoint.
+    credential_env: PYTH_PRO_API_KEY
+    settings: {base_url: "https://pyth.dourolabs.app/v1", channel: "fixed_rate@200ms", limits: {per_minute: 30}}
+    license: {redistribution: none, delay: real_time_source}
+
+  - id: alphavantage
+    type: alphavantage
+    enabled: false
+    description: Alpha Vantage - FX, crypto, commodities (e.g. WTI, close-only) and stocks (last 100 sessions on free keys).
+    credential_env: ALPHAVANTAGE_API_KEY
+    settings: {base_url: "https://www.alphavantage.co/query", limits: {per_day: 25, per_minute: 5}}
+    license: {redistribution: none, delay: end_of_day, plan: free}
 
 routing:
-  equity: mock
-  etf: mock
-  index: mock
-  crypto: mock
-  forex: mock
-  commodity: mock
+  equity: [massive, marketstack]
+  etf: [massive, marketstack]
+  index: []            # no free source of official index levels; demo data
+  crypto: [pyth, alphavantage]
+  forex: [pyth, alphavantage]
+  commodity: [pyth, alphavantage]

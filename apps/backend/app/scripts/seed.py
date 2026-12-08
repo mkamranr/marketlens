@@ -22,8 +22,11 @@ log = logging.getLogger("marketlens.seed")
 
 def seed(db: Session, backfill: bool = True) -> None:
     for p in load_provider_config()["providers"]:
-        db.merge(DataProvider(id=p["id"], provider_type=p["type"], enabled=p.get("enabled", True),
-                              description=p.get("description"), license_metadata=p.get("license", {})))
+        row = db.get(DataProvider, p["id"])
+        if row is None:  # enabled flag, keys and settings are admin-managed after the first seed
+            row = DataProvider(id=p["id"], enabled=p.get("enabled", True), settings={})
+            db.add(row)
+        row.provider_type, row.description, row.license_metadata = p["type"], p.get("description"), p.get("license", {})
 
     with open(get_settings().config_dir / "instruments.seed.yaml", encoding="utf-8") as f:
         entries = yaml.safe_load(f)["instruments"]
@@ -40,7 +43,8 @@ def seed(db: Session, backfill: bool = True) -> None:
         inst.timezone = e["timezone"]
         inst.sector = e.get("sector")
         inst.industry = e.get("industry")
-        inst.meta = {"aliases": e.get("aliases", []), **({"mock": e["mock"]} if "mock" in e else {})}
+        inst.meta = {"aliases": e.get("aliases", []), **({"mock": e["mock"]} if "mock" in e else {}),
+                     **({"symbols": e["symbols"]} if "symbols" in e else {})}
         inst.active = True
     db.commit()
     seed_llm(db)

@@ -6,9 +6,10 @@ AI-assisted, quantitative-first market research and decision-support platform. F
 [`MarketLens_Project_Specification.md`](MarketLens_Project_Specification.md). Plan, status and roadmap:
 [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md).
 
-> **Current status: Phase 2** (LLM gateway, news, first agents, LangGraph research workflow).
-> The only market-data provider is still a deterministic **mock** that generates **synthetic demo data**;
-> the UI says so on every page. No forecasts, outlook labels or trading exist yet. Research software, not investment advice.
+> **Current status: Phase 3 in progress** (quantitative forecasting backend done; forecast UI next) plus real
+> market-data providers (Massive, Marketstack, Pyth Pro, Alpha Vantage) configured in **Settings**. Without API keys
+> the deterministic **mock** provider serves **synthetic demo data**, and the UI says so. No outlook labels or trading.
+> Research software, not investment advice.
 
 ## What works
 
@@ -88,6 +89,34 @@ docker compose --profile app up -d --build
 
 The backend container runs migrations and the (idempotent) seed on start.
 
+## Configure market data (Settings page)
+
+1. Set `ADMIN_API_TOKEN` and `MARKETLENS_SECRET_KEY`, open **Settings -> Market data providers**.
+2. For each provider press **Configure**, paste the API key (stored encrypted, never shown again), **Enable**, then **Test**.
+   Alternatively set `MASSIVE_API_KEY`, `MARKETSTACK_API_KEY`, `PYTH_PRO_API_KEY`, `ALPHAVANTAGE_API_KEY` in the environment.
+3. **Market data routing** picks a primary and a fallback provider per asset class. Defaults:
+
+| Asset class | Primary | Fallback | Notes |
+|---|---|---|---|
+| Stocks, ETFs | Massive (free: US stocks, EOD, 2 years, 5 calls/min) | Marketstack (free: 100 calls/month) | |
+| Crypto, forex | Pyth Pro (daily bars from `/history`) | Alpha Vantage (free: 25 calls/day) | |
+| Commodities | Pyth Pro for gold (`Metal.XAU/USD`) | Alpha Vantage for WTI (`WTI` series) | WTI is one daily price (open = high = low = close) |
+| Indices | demo data | | no free source of official SPX/NDX/DJI levels |
+
+How it behaves:
+- Each provider's request budget (per minute/day/month, editable) is enforced from a call log that survives restarts.
+  A fallback is used only when a provider **errors**, never because a budget is exhausted, so Marketstack's monthly
+  quota is not burned by Massive's per-minute limit.
+- Data is end-of-day: the quote is the last completed session. Providers are called only when a newer session should
+  exist (at most hourly per instrument from page views, plus a background top-up every `MARKET_SYNC_INTERVAL_MINUTES`).
+  **Sync now** triggers the background top-up immediately.
+- When an instrument switches between demo and real data, its stored bars, quotes and model evaluations are replaced;
+  synthetic and real prices are never mixed. Each bar records the provider that supplied it.
+- API keys are sent in headers where the vendor allows it (Massive, Pyth); Marketstack and Alpha Vantage only accept
+  query parameters, so HTTP client request logging is disabled to keep keys out of logs.
+- With 2 years of Massive history (~500 sessions), forecast backtests report `insufficient_data` and use the random-walk
+  baseline until more history accumulates; thresholds are intentionally not relaxed.
+
 ## Configure your LLM (Settings page)
 
 1. Set `ADMIN_API_TOKEN` and `MARKETLENS_SECRET_KEY` in `.env` and restart the backend.
@@ -132,11 +161,16 @@ cd apps/frontend && npm test && npm run typecheck && npm run build
 | POST | `/api/v1/research` | `{instrument_id, mode, horizons}`; optional `Idempotency-Key` header; returns 202 |
 | GET | `/api/v1/research`, `/research/{id}`, `/progress`, `/report`, `/agents`, `/evidence` | run status, live steps, report, evidence |
 | POST | `/api/v1/research/{id}/retry` | new run for a failed/partial run |
+| GET/POST | `/api/v1/instruments/{id}/forecasts` | latest forecasts per horizon/model; POST `{horizons}` generates |
+| GET | `/api/v1/forecasts/{id}`, `/api/v1/forecasts/performance?horizon=&asset_class=` | forecast detail with evaluation; pooled backtest + live outcome metrics |
 | * | `/api/v1/admin/providers`, `/models`, `/agents`, `/news/*`, `/system/health`, `/audit-logs` | `Authorization: Bearer $ADMIN_API_TOKEN` |
+| * | `/api/v1/admin/data-providers[/{id}[/test]]`, `/data-routing`, `/market-data/sync` | market-data keys, budgets, routing, sync |
+| POST | `/api/v1/admin/forecasts/backtest`, `/admin/forecasts/evaluate-outcomes` | re-run walk-forward evaluation; score due forecasts |
 
 ## Known limitations
 
-- Mock data only; real provider adapters (Polygon, Tiingo, CoinGecko, …) are not implemented yet.
+- Real providers are end-of-day only. The adapters follow the vendors' docs and are tested against simulated
+  responses, not yet against live accounts. Exchange holidays are not modelled (a holiday costs one extra call).
 - Daily bars only (weekly/monthly are resampled); no intraday data or VWAP.
 - Market calendar models weekends but not exchange holidays.
 - No user login/RBAC yet (Phase 5); only admin endpoints are protected (shared token). Do not expose the stack to

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, PlugZap, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { MarketDataSettings } from "../components/DataProviders";
 import { Tag } from "../components/research";
 import { Card, ErrorState, Loading } from "../components/ui";
 import { formatUtc } from "../lib/format";
@@ -208,10 +209,12 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
       <div className="flex items-end justify-between">
         <div>
           <h1 className="text-2xl font-semibold">Settings</h1>
-          <p className="text-sm text-ink-400">LLM providers, agent routing, news sources and audit history. Changes are audit-logged.</p>
+          <p className="text-sm text-ink-400">Market data providers, LLM providers, agent routing, news sources and audit history. Changes are audit-logged.</p>
         </div>
         <button className={btn} onClick={onLogout}>Sign out</button>
       </div>
+
+      <MarketDataSettings />
 
       <Card title="LLM providers" actions={!adding && <button className={primary} onClick={() => setAdding(true)}>Add provider</button>}>
         {adding && <div className="mb-4"><ProviderForm onDone={() => setAdding(false)} /></div>}

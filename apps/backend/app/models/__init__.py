@@ -20,6 +20,26 @@ class DataProvider(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     description: Mapped[str | None] = mapped_column(String(500))
     license_metadata: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Admin-editable settings (base_url, limits, channel, ...) overriding config/providers.yaml defaults.
+    settings: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    encrypted_api_key: Mapped[str | None] = mapped_column(String(1000))  # Fernet; never returned by the API
+    credential_reference: Mapped[str | None] = mapped_column(String(100))  # env var name holding the key
+    last_error: Mapped[str | None] = mapped_column(String(500))
+    last_success_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class ProviderCall(Base):
+    """One outbound request to a market-data provider; used to enforce per-minute/day/month budgets."""
+
+    __tablename__ = "provider_calls"
+    __table_args__ = (Index("ix_provider_calls_provider_time", "provider_id", "called_at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    provider_id: Mapped[str] = mapped_column(String(64))
+    called_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    endpoint: Mapped[str] = mapped_column(String(200))  # path only; never the query string (may hold the key)
+    status: Mapped[str] = mapped_column(String(32), default="sent")
 
 
 class Instrument(Base):

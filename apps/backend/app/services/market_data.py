@@ -1,19 +1,22 @@
 """Market-data ingestion and read services. Route handlers call these; no business logic in routes."""
 
 import logging
+import threading
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.cache import get_cache
 from app.core.config import get_settings
-from app.models import DataProvider, Instrument, MarketBar, MarketQuote
-from app.providers.mock import EPOCH
-from app.providers.registry import provider_for
+from app.models import DataProvider, Forecast, Instrument, MarketBar, MarketQuote, ModelEvaluation
+from app.providers import registry
+from app.providers.base import ProviderQuote
+from app.providers.http import ProviderError, RateLimited
+from app.providers.mock import EPOCH, UTC_SESSION, _session_close_utc
 from app.quantitative import indicators as ind
 from app.schemas import (BarOut, DataStatusOut, HistoryOut, InstrumentOut, ProviderStatus, QuoteOut,
                          SnapshotItem, TechnicalPoint, TechnicalsOut)
@@ -22,7 +25,8 @@ from app.services.normalization import normalize_bars
 log = logging.getLogger(__name__)
 
 TIMEFRAMES = {"1d": None, "1w": "W", "1mo": "MS"}
-DEMO_PROVIDERS = {"mock"}
+DEMO_PROVIDERS = {registry.DEMO_ID}
+RETRY_AFTER = timedelta(minutes=60)  # min gap between fetch attempts for one instrument on a real provider
 STALE_AFTER = timedelta(days=4)  # daily data older than this (covers long weekends) is stale
 
 
@@ -54,13 +58,55 @@ def market_status(asset_class: str, tz: str, now: datetime | None = None) -> str
 
 # ---------------------------------------------------------------- ingestion
 
-def ingest(db: Session, inst: Instrument, start: date, end: date) -> int:
-    """Fetch daily bars from the routed provider, normalize, and insert any not already stored."""
-    provider = provider_for(inst.asset_class)
-    report = normalize_bars(provider.get_ohlcv(_as_provider_dict(inst), "1d", start, end), inst.timezone)
+class DataUnavailable(LookupError):
+    pass
+
+
+_attempts: dict[str, datetime] = {}
+_attempts_lock = threading.Lock()
+_fetch_locks: dict[str, threading.Lock] = {}
+
+
+def _latest_bar(db: Session, inst: Instrument) -> MarketBar | None:
+    return db.scalar(select(MarketBar).where(MarketBar.instrument_id == inst.id, MarketBar.timeframe == "1d")
+                     .order_by(MarketBar.timestamp.desc()).limit(1))
+
+
+def _session_date(ts: datetime, inst: Instrument) -> date:
+    tz = timezone.utc if inst.asset_class in UTC_SESSION else ZoneInfo(inst.timezone)
+    return ts.astimezone(tz).date()
+
+
+def last_completed_session(inst: Instrument, now: datetime) -> date:
+    """Most recent session whose close has passed (weekends skipped; exchange holidays not modelled)."""
+    info = _as_provider_dict(inst)
+    d = now.date() + timedelta(days=1)
+    while True:
+        d -= timedelta(days=1)
+        if inst.asset_class != "crypto" and d.weekday() >= 5:
+            continue
+        if _session_close_utc(d, info) <= now:
+            return d
+
+
+def _purge(db: Session, inst: Instrument, reason: str) -> None:
+    """Drop stored bars, quotes and evaluations so real and synthetic data are never mixed in one series."""
+    log.warning("purging stored market data", extra={"extra_fields": {"instrument": inst.symbol, "reason": reason}})
+    ev_ids = select(ModelEvaluation.id).where(ModelEvaluation.instrument_id == inst.id)
+    db.execute(update(Forecast).where(Forecast.evaluation_id.in_(ev_ids)).values(evaluation_id=None))
+    db.execute(delete(ModelEvaluation).where(ModelEvaluation.instrument_id == inst.id))
+    db.execute(delete(MarketBar).where(MarketBar.instrument_id == inst.id))
+    db.execute(delete(MarketQuote).where(MarketQuote.instrument_id == inst.id))
+    db.commit()
+    get_cache().delete(f"quote:{inst.id}")
+
+
+def _store(db: Session, inst: Instrument, provider_id: str, raw) -> int:
+    """Normalize and insert bars not already stored."""
+    report = normalize_bars(raw, inst.timezone)
     if report.duplicates or report.out_of_order or report.invalid:
         log.warning("normalization issues", extra={"extra_fields": {
-            "instrument": inst.symbol, "provider": provider.provider_id, "duplicates": report.duplicates,
+            "instrument": inst.symbol, "provider": provider_id, "duplicates": report.duplicates,
             "out_of_order": report.out_of_order, "invalid": report.invalid}})
     if not report.bars:
         return 0
@@ -69,20 +115,91 @@ def ingest(db: Session, inst: Instrument, start: date, end: date) -> int:
         MarketBar.timestamp >= report.bars[0].timestamp, MarketBar.timestamp <= report.bars[-1].timestamp)))
     new = [MarketBar(instrument_id=inst.id, timeframe="1d", timestamp=b.timestamp, open=b.open, high=b.high,
                      low=b.low, close=b.close, adjusted_close=b.adjusted_close, volume=b.volume,
-                     provider_id=provider.provider_id) for b in report.bars if b.timestamp not in existing]
+                     provider_id=provider_id) for b in report.bars if b.timestamp not in existing]
     db.add_all(new)
     db.commit()
+    if new:
+        get_cache().delete(f"quote:{inst.id}")
     return len(new)
 
 
-def ensure_history(db: Session, inst: Instrument) -> None:
-    """Backfill on first access, then top up anything newer than the latest stored bar."""
-    latest = db.scalar(select(func.max(MarketBar.timestamp)).where(
-        MarketBar.instrument_id == inst.id, MarketBar.timeframe == "1d"))
-    today = datetime.now(timezone.utc).date()
-    start = EPOCH if latest is None else latest.date() + timedelta(days=1)
-    if start <= today:
-        ingest(db, inst, start, today)
+def _record(db: Session, provider_id: str, error: str | None) -> None:
+    row = db.get(DataProvider, provider_id)
+    if row is None:
+        return
+    if error:
+        row.last_error = error[:500]
+    else:
+        row.last_error, row.last_success_at = None, datetime.now(timezone.utc)
+    db.commit()
+
+
+def ensure_history(db: Session, inst: Instrument, force: bool = False, wait_up_to: float = 0.0) -> int:
+    """Backfill on first access, then top up sessions newer than the latest stored bar. Returns bars added.
+
+    Real providers are called only when a newer completed session should exist, and at most once per
+    RETRY_AFTER per instrument unless forced. A fallback provider is tried only when a provider errors,
+    never because a rate budget is exhausted."""
+    info = _as_provider_dict(inst)
+    providers = registry.chain(db, info, wait_up_to)
+    now = datetime.now(timezone.utc)
+    today = now.date()
+    latest = _latest_bar(db, inst)
+    if latest is not None and registry.is_demo(latest.provider_id) != registry.is_demo(providers[0].provider_id):
+        _purge(db, inst, f"source changed from {latest.provider_id} to {providers[0].provider_id}")
+        latest = None
+
+    if registry.is_demo(providers[0].provider_id):  # synthetic data: cheap and deterministic, no gating
+        start = EPOCH if latest is None else latest.timestamp.date() + timedelta(days=1)
+        if start > today:
+            return 0
+        return _store(db, inst, providers[0].provider_id, providers[0].get_ohlcv(info, "1d", start, today))
+
+    if latest is not None and _session_date(latest.timestamp, inst) >= last_completed_session(inst, now):
+        return 0
+    with _attempts_lock:
+        last_try = _attempts.get(inst.id)
+        if not force and last_try and now - last_try < RETRY_AFTER:
+            return 0
+        _attempts[inst.id] = now
+        fetch_lock = _fetch_locks.setdefault(inst.id, threading.Lock())
+    if not fetch_lock.acquire(blocking=False):
+        return 0  # another thread (e.g. the background sync) is already fetching this instrument
+    try:
+        return _fetch(db, inst, info, providers, latest, today)
+    finally:
+        fetch_lock.release()
+
+
+def _fetch(db: Session, inst: Instrument, info: dict, providers: list, latest: MarketBar | None, today: date) -> int:
+    for p in providers:
+        start = p.history_start(today) if latest is None else _session_date(latest.timestamp, inst) + timedelta(days=1)
+        try:
+            added = _store(db, inst, p.provider_id, p.get_ohlcv(info, "1d", start, today))
+        except RateLimited as e:
+            log.info("provider budget exhausted", extra={"extra_fields": {"instrument": inst.symbol, "detail": str(e)}})
+            return 0
+        except ProviderError as e:
+            log.warning("provider failed", extra={"extra_fields": {"instrument": inst.symbol, "detail": str(e)}})
+            _record(db, p.provider_id, str(e))
+            continue
+        _record(db, p.provider_id, None)
+        return added
+    return 0
+
+
+def sync_all(db: Session, wait_up_to: float = 65.0) -> dict[str, int]:
+    """Top up every active instrument served by a real provider (background scheduler / admin trigger)."""
+    out = {}
+    for inst in db.scalars(select(Instrument).where(Instrument.active.is_(True)).order_by(Instrument.symbol)).all():
+        if registry.is_demo(current_provider_id(db, inst)):
+            continue
+        out[inst.symbol] = ensure_history(db, inst, force=True, wait_up_to=wait_up_to)
+    return out
+
+
+def current_provider_id(db: Session, inst: Instrument) -> str:
+    return registry.chain(db, _as_provider_dict(inst))[0].provider_id
 
 
 # ---------------------------------------------------------------- reads
@@ -114,7 +231,7 @@ def _resample(df: pd.DataFrame, timeframe: str) -> pd.DataFrame:
 def get_history(db: Session, inst: Instrument, timeframe: str = "1d", start: datetime | None = None,
                 end: datetime | None = None) -> HistoryOut:
     df = _resample(_daily_frame(db, inst, start, end), timeframe)
-    provider_id = df["provider_id"].iloc[-1] if not df.empty else provider_for(inst.asset_class).provider_id
+    provider_id = df["provider_id"].iloc[-1] if not df.empty else current_provider_id(db, inst)
     latest = df["time"].iloc[-1] if not df.empty else None
     bars = [BarOut(time=r.time, open=r.open, high=r.high, low=r.low, close=r.close, volume=r.volume)
             for r in df.itertuples()]
@@ -122,19 +239,36 @@ def get_history(db: Session, inst: Instrument, timeframe: str = "1d", start: dat
                       freshness_status=freshness(provider_id, latest), bars=bars)
 
 
+def _quote_from_bars(db: Session, inst: Instrument) -> tuple[ProviderQuote, str]:
+    """End-of-day providers: the quote is the latest stored completed session."""
+    last_two = db.scalars(select(MarketBar).where(MarketBar.instrument_id == inst.id, MarketBar.timeframe == "1d")
+                          .order_by(MarketBar.timestamp.desc()).limit(2)).all()
+    if not last_two:
+        raise DataUnavailable(f"no market data stored yet for {inst.symbol}; the provider sync may still be pending")
+    last = last_two[0]
+    close_ts = _session_close_utc(_session_date(last.timestamp, inst), _as_provider_dict(inst))
+    return ProviderQuote(price=last.close, previous_close=last_two[1].close if len(last_two) > 1 else None,
+                         market_timestamp=close_ts, currency=inst.currency, volume=last.volume,
+                         freshness_status=freshness(last.provider_id, close_ts)), last.provider_id
+
+
 def get_quote(db: Session, inst: Instrument, commit: bool = True) -> QuoteOut:
+    ensure_history(db, inst)  # cheap when nothing is due; purges and clears the cache if the source changed
     cache = get_cache()
     key = f"quote:{inst.id}"
     if cached := cache.get(key):
         return QuoteOut.model_validate(cached)
 
-    provider = provider_for(inst.asset_class)
-    pq = provider.get_quote(_as_provider_dict(inst))
+    provider = registry.chain(db, _as_provider_dict(inst))[0]
+    if registry.is_demo(provider.provider_id):
+        pq, provider_id = provider.get_quote(_as_provider_dict(inst)), provider.provider_id
+    else:
+        pq, provider_id = _quote_from_bars(db, inst)
     prev = pq.previous_close
     now = datetime.now(timezone.utc)
     db.add(MarketQuote(instrument_id=inst.id, price=pq.price, bid=pq.bid, ask=pq.ask, volume=pq.volume,
                        currency=pq.currency, market_timestamp=pq.market_timestamp, retrieved_at=now,
-                       provider_id=provider.provider_id, freshness_status=pq.freshness_status))
+                       provider_id=provider_id, freshness_status=pq.freshness_status))
     if commit:
         db.commit()
     quote = QuoteOut(
@@ -142,7 +276,7 @@ def get_quote(db: Session, inst: Instrument, commit: bool = True) -> QuoteOut:
         change=None if prev is None else pq.price - prev,
         change_pct=None if prev is None else pq.price / prev - 1,
         currency=pq.currency, market_timestamp=pq.market_timestamp, retrieved_at=now,
-        provider_id=provider.provider_id, freshness_status=pq.freshness_status,
+        provider_id=provider_id, freshness_status=pq.freshness_status,
         market_status=market_status(inst.asset_class, inst.timezone, now))
     cache.set(key, quote.model_dump(mode="json"), get_settings().quote_cache_seconds)
     return quote
@@ -159,7 +293,7 @@ def _f(v) -> float | None:
 
 def get_technicals(db: Session, inst: Instrument, timeframe: str = "1d") -> TechnicalsOut:
     df = _resample(_daily_frame(db, inst), timeframe)
-    provider_id = df["provider_id"].iloc[-1] if not df.empty else provider_for(inst.asset_class).provider_id
+    provider_id = df["provider_id"].iloc[-1] if not df.empty else current_provider_id(db, inst)
     if df.empty:
         return TechnicalsOut(instrument_id=inst.id, timeframe=timeframe, as_of=None, latest={},
                              trend="insufficient_data", trend_methodology=ind.TREND_METHODOLOGY,
@@ -198,8 +332,10 @@ def snapshot(db: Session, asset_classes: list[str] | None = None, spark_points: 
         stmt = stmt.where(Instrument.asset_class.in_(asset_classes))
     items = []
     for inst in db.scalars(stmt.order_by(Instrument.asset_class, Instrument.symbol)):
-        quote = get_quote(db, inst, commit=False)
-        ensure_history(db, inst)
+        try:
+            quote = get_quote(db, inst, commit=False)
+        except DataUnavailable:
+            continue  # real provider not synced yet
         closes = db.scalars(select(MarketBar.close).where(
             MarketBar.instrument_id == inst.id, MarketBar.timeframe == "1d")
             .order_by(MarketBar.timestamp.desc()).limit(spark_points)).all()
@@ -217,5 +353,6 @@ def data_status(db: Session) -> DataStatusOut:
         providers.append(ProviderStatus(id=p.id, provider_type=p.provider_type, enabled=p.enabled,
                                         description=p.description, license_metadata=p.license_metadata or {},
                                         latest_bar=latest, bar_count=count))
-    demo = any(p.enabled and p.id in DEMO_PROVIDERS for p in providers)
+    active = db.scalars(select(Instrument).where(Instrument.active.is_(True))).all()
+    demo = any(registry.is_demo(current_provider_id(db, i)) for i in active)
     return DataStatusOut(demo_mode=demo, checked_at=datetime.now(timezone.utc), providers=providers)

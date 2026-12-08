@@ -6,6 +6,7 @@ import pytest
 os.environ["REDIS_URL"] = ""
 os.environ["ADMIN_API_TOKEN"] = "test-admin-token"
 os.environ["MARKETLENS_SECRET_KEY"] = "test-secret-key"
+os.environ["MARKET_SYNC_INTERVAL_MINUTES"] = "0"
 ADMIN = {"Authorization": "Bearer test-admin-token"}
 
 

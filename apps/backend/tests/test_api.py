@@ -86,8 +86,9 @@ def test_snapshot_and_data_status(client):
     assert len(items) == 3 and all(len(i["sparkline"]) == 30 for i in items)
     status = client.get("/api/v1/system/data-status").json()
     assert status["demo_mode"] is True
-    mock = status["providers"][0]
-    assert mock["id"] == "mock" and mock["bar_count"] > 0
+    mock = next(p for p in status["providers"] if p["id"] == "mock")
+    assert mock["bar_count"] > 0
+    assert {p["id"] for p in status["providers"]} >= {"massive", "marketstack", "pyth", "alphavantage"}
 
 
 def test_alembic_migration_creates_schema(tmp_path):

@@ -1,6 +1,8 @@
 # Seed instruments. `aliases` are names used to link news to instruments (case-insensitive, whole words).
 # `mock` holds parameters for the synthetic demo-data generator only
 # (start price on 2019-01-01, annual drift, annual volatility). They are NOT real market statistics.
+# `symbols` optionally maps the instrument to a provider's own symbol (see config/providers.yaml); when absent,
+# adapters derive it (AAPL -> AAPL, BTC-USD -> Crypto.BTC/USD on Pyth, EURUSD -> FX_DAILY EUR/USD on Alpha Vantage).
 
 instruments:
   # Indices
@@ -25,5 +27,5 @@ instruments:
   - {symbol: EURUSD, name: Euro / US Dollar, asset_class: forex, exchange: FX, currency: USD, timezone: UTC, aliases: [EUR/USD, euro], mock: {price: 1.14, drift: 0.0, vol: 0.07}}
   - {symbol: USDJPY, name: US Dollar / Japanese Yen, asset_class: forex, exchange: FX, currency: JPY, timezone: UTC, aliases: [USD/JPY, yen], mock: {price: 110, drift: 0.04, vol: 0.09}}
   # Commodities
-  - {symbol: XAUUSD, name: Gold Spot, asset_class: commodity, exchange: COMEX, currency: USD, timezone: America/New_York, aliases: [gold price, gold prices, XAU], mock: {price: 1280, drift: 0.12, vol: 0.15}}
-  - {symbol: WTI, name: WTI Crude Oil, asset_class: commodity, exchange: NYMEX, currency: USD, timezone: America/New_York, aliases: [crude oil, oil prices, WTI], mock: {price: 46, drift: 0.04, vol: 0.40}}
+  - {symbol: XAUUSD, name: Gold Spot, asset_class: commodity, exchange: COMEX, currency: USD, timezone: America/New_York, aliases: [gold price, gold prices, XAU], symbols: {pyth: Metal.XAU/USD}, mock: {price: 1280, drift: 0.12, vol: 0.15}}
+  - {symbol: WTI, name: WTI Crude Oil, asset_class: commodity, exchange: NYMEX, currency: USD, timezone: America/New_York, aliases: [crude oil, oil prices, WTI], symbols: {alphavantage: {function: WTI}}, mock: {price: 46, drift: 0.04, vol: 0.40}}

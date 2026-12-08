@@ -15,7 +15,7 @@ from app.db.session import get_db, get_session_factory
 from app.llm.secrets import SecretStoreUnavailable
 from app.models import AgentRun, AuditLog, LLMModel, LLMProvider
 from app.quantitative.horizons import HORIZONS
-from app.services import forecasting, llm_config
+from app.services import data_providers, forecasting, llm_config, market_data
 from app.services import news as news_service
 
 ACTOR = "admin-token"
@@ -151,6 +151,64 @@ def news_sync(db: Session = Depends(get_db), actor: str = Depends(require_admin)
     llm_config.audit(db, actor, "sync", "news", None, {s: r.get("status") for s, r in result.items()})
     db.commit()
     return result
+
+
+class DataProviderUpdate(BaseModel):
+    enabled: bool | None = None
+    api_key: str | None = Field(None, max_length=500)  # write-only; never returned
+    clear_api_key: bool = False
+    credential_reference: str | None = Field(None, max_length=100, pattern=r"^[A-Za-z_][A-Za-z0-9_]*$|^$")
+    settings: dict | None = None
+
+
+class RoutingUpdate(BaseModel):
+    routing: dict[str, list[str]]
+
+
+def _data_guard(fn, *args):
+    try:
+        return _guard(fn, *args)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@router.get("/data-providers")
+def list_data_providers(db: Session = Depends(get_db)):
+    return data_providers.list_providers(db)
+
+
+@router.patch("/data-providers/{provider_id}")
+def update_data_provider(provider_id: str, body: DataProviderUpdate, db: Session = Depends(get_db),
+                         actor: str = Depends(require_admin)):
+    return _data_guard(data_providers.update, db, actor, provider_id, body.model_dump(exclude_unset=True))
+
+
+@router.post("/data-providers/{provider_id}/test")
+def test_data_provider(provider_id: str, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    return _data_guard(data_providers.test, db, actor, provider_id)
+
+
+@router.get("/data-routing")
+def get_data_routing(db: Session = Depends(get_db)):
+    return data_providers.routing_view(db)
+
+
+@router.patch("/data-routing")
+def patch_data_routing(body: RoutingUpdate, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    return _data_guard(data_providers.set_routing, db, actor, body.routing)
+
+
+def _market_sync_job() -> None:
+    with get_session_factory()() as db:
+        market_data.sync_all(db)
+
+
+@router.post("/market-data/sync", status_code=202)
+def market_data_sync(tasks: BackgroundTasks, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    llm_config.audit(db, actor, "sync", "market_data", None, {})
+    db.commit()
+    tasks.add_task(_market_sync_job)
+    return {"status": "queued"}
 
 
 class BacktestRequest(BaseModel):
