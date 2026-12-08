@@ -91,5 +91,6 @@ class ProviderStatus(BaseModel):
 
 class DataStatusOut(BaseModel):
     demo_mode: bool
+    demo_instruments: list[str]  # symbols still served by the mock provider
     checked_at: datetime
     providers: list[ProviderStatus]

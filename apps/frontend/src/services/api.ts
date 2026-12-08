@@ -77,6 +77,7 @@ export interface SnapshotItem {
 
 export interface DataStatus {
   demo_mode: boolean;
+  demo_instruments: string[];
   checked_at: string;
   providers: {
     id: string;

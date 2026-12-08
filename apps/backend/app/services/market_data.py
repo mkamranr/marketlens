@@ -366,6 +366,7 @@ def data_status(db: Session) -> DataStatusOut:
         providers.append(ProviderStatus(id=p.id, provider_type=p.provider_type, enabled=p.enabled,
                                         description=p.description, license_metadata=p.license_metadata or {},
                                         latest_bar=latest, bar_count=count))
-    active = db.scalars(select(Instrument).where(Instrument.active.is_(True))).all()
-    demo = any(registry.is_demo(current_provider_id(db, i)) for i in active)
-    return DataStatusOut(demo_mode=demo, checked_at=datetime.now(timezone.utc), providers=providers)
+    active = db.scalars(select(Instrument).where(Instrument.active.is_(True)).order_by(Instrument.symbol)).all()
+    demo = [i.symbol for i in active if registry.is_demo(current_provider_id(db, i))]
+    return DataStatusOut(demo_mode=bool(demo), demo_instruments=demo, checked_at=datetime.now(timezone.utc),
+                         providers=providers)

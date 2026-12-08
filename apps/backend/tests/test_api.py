@@ -85,7 +85,7 @@ def test_snapshot_and_data_status(client):
     items = client.get("/api/v1/market/snapshot", params={"asset_class": ["crypto"]}).json()
     assert len(items) == 3 and all(len(i["sparkline"]) == 30 for i in items)
     status = client.get("/api/v1/system/data-status").json()
-    assert status["demo_mode"] is True
+    assert status["demo_mode"] is True and {"SPX", "BTC-USD"} <= set(status["demo_instruments"])
     mock = next(p for p in status["providers"] if p["id"] == "mock")
     assert mock["bar_count"] > 0
     assert {p["id"] for p in status["providers"]} >= {"massive", "marketstack", "pyth", "alphavantage"}
