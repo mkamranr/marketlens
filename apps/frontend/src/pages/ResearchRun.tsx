@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { ExternalLink, TriangleAlert } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { HORIZON_ORDER, IntervalPlot, modelColor, modelLabel, StatusTag } from "../components/Forecasts";
+import { useAuth } from "../components/Auth";
 import { AllFindings, Analogues, BullBear, ContextFactors, Contrarian, Correlation, Fundamentals, MacroTable, OutlookPanel, Risk, Zones } from "../components/ReportSections";
 import { RunStatusBadge, stanceTone, StepIcon, Tag } from "../components/research";
 import { Card, ErrorState, FreshnessBadge, InfoTip, Loading } from "../components/ui";
@@ -262,6 +263,7 @@ export function ResearchRun() {
   });
   const done = progress.data && !ACTIVE.has(progress.data.status);
   const report = useQuery({ queryKey: ["report", id], queryFn: () => research.report(id), enabled: !!done });
+  const { can } = useAuth();
   const retry = useMutation({ mutationFn: () => research.retry(id), onSuccess: (r) => navigate(`/research/${r.id}`) });
 
   if (progress.isLoading) return <Loading />;
@@ -284,7 +286,7 @@ export function ResearchRun() {
             </p>
           )}
         </div>
-        {done && progress.data!.status !== "completed" && (
+        {done && progress.data!.status !== "completed" && can("analyst") && (
           <button onClick={() => retry.mutate()} disabled={retry.isPending}
             className="rounded-lg border border-ink-600 px-3 py-1.5 text-sm hover:bg-ink-800">Retry run</button>
         )}

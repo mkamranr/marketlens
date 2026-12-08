@@ -24,7 +24,10 @@ ALLOWED_CONSTANTS = {9, 12, 14, 20, 25, 26, 30, 50, 70, 80, 100, 200}
 def unverified_numbers(text: str, facts: list[float], rel_tol: float = 0.01) -> list[str]:
     """Numbers in LLM prose that match neither a provided fact nor a known constant."""
     bad = []
-    for raw in _NUMBER.findall(text):
+    for m in _NUMBER.finditer(text):
+        raw = m.group()
+        if text[m.end():m.end() + 2][:1] == "-" and text[m.end() + 1:m.end() + 2].isalpha():
+            continue  # part of a compound word such as "10-year" or "200-day"
         token = raw.rstrip("%").replace(",", "")
         try:
             v = float(token)

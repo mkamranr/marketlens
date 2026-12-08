@@ -10,6 +10,7 @@ from app.db.session import get_session_factory
 from app.graphs.checkpoint import open_checkpointer
 from app.graphs.research import GRAPH_VERSION, LABELS, STEPS, build_graph
 from app.models import AgentRun, EvidenceItem, Instrument, NewsArticle, ResearchRun
+from app.services import alerts
 
 log = logging.getLogger(__name__)
 
@@ -21,7 +22,8 @@ class ResearchError(ValueError):
     pass
 
 
-def create_run(db: Session, instrument_id: str, mode: str, horizons: list[str], idempotency_key: str | None) -> tuple[ResearchRun, bool]:
+def create_run(db: Session, instrument_id: str, mode: str, horizons: list[str], idempotency_key: str | None,
+               created_by: str | None = None) -> tuple[ResearchRun, bool]:
     """Returns (run, created). An existing run is returned for a repeated idempotency key."""
     if idempotency_key:
         existing = db.scalar(select(ResearchRun).where(ResearchRun.idempotency_key == idempotency_key))
@@ -35,7 +37,7 @@ def create_run(db: Session, instrument_id: str, mode: str, horizons: list[str], 
     if bad := [h for h in horizons if h not in HORIZONS]:
         raise ResearchError(f"unsupported horizons {bad}; allowed: {HORIZONS}")
     run = ResearchRun(instrument_id=inst.id, mode=mode, horizons=list(dict.fromkeys(horizons)), status="queued",
-                      graph_version=GRAPH_VERSION, idempotency_key=idempotency_key, warnings=[])
+                      graph_version=GRAPH_VERSION, idempotency_key=idempotency_key, warnings=[], created_by=created_by)
     db.add(run)
     db.flush()
     for name, _, _ in STEPS:
@@ -68,12 +70,22 @@ def execute_run(run_id: str) -> None:
             run.status, run.completed_at = "failed", datetime.now(timezone.utc)
             run.warnings = [*(run.warnings or []), f"Run crashed: {type(e).__name__}: {e}"]
             db.commit()
+        _notify(run_id)
         return
     with factory() as db:  # graph ended without writing a report (e.g. report step failed)
         run = db.get(ResearchRun, run_id)
         if run.status == "running":
             run.status, run.completed_at = "failed", datetime.now(timezone.utc)
             db.commit()
+    _notify(run_id)
+
+
+def _notify(run_id: str) -> None:
+    try:
+        with get_session_factory()() as db:
+            alerts.research_finished(db, db.get(ResearchRun, run_id))
+    except Exception:
+        log.exception("research notifications failed", extra={"extra_fields": {"run": run_id}})
 
 
 def resume_interrupted() -> list[str]:
@@ -88,13 +100,13 @@ def resume_interrupted() -> list[str]:
     return ids
 
 
-def retry(db: Session, run_id: str) -> ResearchRun:
+def retry(db: Session, run_id: str, created_by: str | None = None) -> ResearchRun:
     old = db.get(ResearchRun, run_id)
     if old is None:
         raise ResearchError("run not found")
     if old.status not in ("failed", "partial"):
         raise ResearchError("only failed or partial runs can be retried")
-    run, _ = create_run(db, old.instrument_id, old.mode, old.horizons, None)
+    run, _ = create_run(db, old.instrument_id, old.mode, old.horizons, None, created_by=created_by)
     return run
 
 

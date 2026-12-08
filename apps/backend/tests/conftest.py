@@ -8,6 +8,10 @@ os.environ["ADMIN_API_TOKEN"] = "test-admin-token"
 os.environ["MARKETLENS_SECRET_KEY"] = "test-secret-key"
 os.environ["MARKET_SYNC_INTERVAL_MINUTES"] = "0"
 ADMIN = {"Authorization": "Bearer test-admin-token"}
+os.environ["SCHEDULER_ENABLED"] = "false"
+PASSWORD = "correct-horse-battery"
+USERS = {"admin@test.local": "admin", "analyst@test.local": "analyst", "standard@test.local": "standard",
+         "readonly@test.local": "readonly"}
 
 
 @pytest.fixture(scope="session")
@@ -37,7 +41,15 @@ def client(db_url, tmp_path_factory):
     from fastapi.testclient import TestClient
     from app.main import app
 
+    from app.services import auth
+
+    with get_session_factory()() as db:
+        for email, role in USERS.items():
+            auth.create_user(db, email, role.title(), role, PASSWORD, "tests", must_change_password=False)
+
     with TestClient(app) as c:
+        # Shared client is signed in as an analyst; admin endpoints use the ADMIN bearer token.
+        assert c.post("/api/v1/auth/login", json={"email": "analyst@test.local", "password": PASSWORD}).status_code == 200
         yield c
 
 

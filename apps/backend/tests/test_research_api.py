@@ -109,12 +109,12 @@ def test_instrument_news_endpoint(client, instrument_id):
 
 # ---------------------------------------------------------------- admin
 
-def test_admin_requires_token(client, monkeypatch):
-    assert client.get("/api/v1/admin/providers").status_code == 401
+def test_admin_requires_admin_session_or_token(client, monkeypatch):
+    assert client.get("/api/v1/admin/providers").status_code == 403  # signed in, but as an analyst
     assert client.get("/api/v1/admin/providers", headers={"Authorization": "Bearer wrong"}).status_code == 401
     from app.core.config import get_settings
-    monkeypatch.setattr(get_settings(), "admin_api_token", None)
-    assert client.get("/api/v1/admin/providers", headers=ADMIN).status_code == 503
+    monkeypatch.setattr(get_settings(), "admin_api_token", None)  # token unset: bearer access disabled
+    assert client.get("/api/v1/admin/providers", headers=ADMIN).status_code == 401
 
 
 def test_admin_provider_lifecycle_never_leaks_keys(client, db):

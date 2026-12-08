@@ -23,6 +23,7 @@ dependencies = [
     "defusedxml==0.7.1",
     "pyarrow==25.0.1",
     "py7zr==1.1.4",
+    "argon2-cffi==25.1.0",
 ]
 
 [project.optional-dependencies]

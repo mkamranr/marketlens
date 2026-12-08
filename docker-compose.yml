@@ -47,7 +47,11 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       CORS_ORIGINS: '["http://localhost:${FRONTEND_PORT:-8080}"]'
-      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-}          # unset = admin API disabled
+      ADMIN_API_TOKEN: ${ADMIN_API_TOKEN:-}          # optional bearer token for scripts
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}  # first admin, created only when no user exists
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
       MARKETLENS_SECRET_KEY: ${MARKETLENS_SECRET_KEY:-}  # unset = API keys cannot be stored
       NEWS_BUNDLE_DIR: /data/news_bundles
       MARKET_SYNC_INTERVAL_MINUTES: ${MARKET_SYNC_INTERVAL_MINUTES:-30}
@@ -56,6 +60,7 @@ services:
       MARKETSTACK_API_KEY: ${MARKETSTACK_API_KEY:-}
       PYTH_PRO_API_KEY: ${PYTH_PRO_API_KEY:-}
       ALPHAVANTAGE_API_KEY: ${ALPHAVANTAGE_API_KEY:-}
+      SEC_USER_AGENT: ${SEC_USER_AGENT:-}
     volumes:
       - ${NEWS_BUNDLE_HOST_DIR:-./data/news_bundles}:/data/news_bundles:ro
     extra_hosts:

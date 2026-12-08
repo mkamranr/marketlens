@@ -1,12 +1,15 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Star } from "lucide-react";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { OutlookBadge } from "../components/ReportSections";
 import { OVERLAY_COLORS, PriceChart, type Overlay } from "../components/Charts";
+import { useAuth } from "../components/Auth";
 import { RunStatusBadge } from "../components/research";
 import { ForecastCard } from "../components/ForecastCard";
 import { Card, Change, ErrorState, FreshnessBadge, InfoTip, Loading, Segmented } from "../components/ui";
 import { daysAgoIso, formatCompact, formatNumber, formatPct, formatPrice, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
-import { api, research, type Instrument, type Quote, type Timeframe } from "../services/api";
+import { api, monitoring, research, type Instrument, type Quote, type Timeframe } from "../services/api";
 
 type Range = "3M" | "6M" | "1Y" | "5Y" | "ALL";
 const RANGE_DAYS: Record<Range, number | null> = { "3M": 92, "6M": 183, "1Y": 366, "5Y": 1827, ALL: null };
@@ -42,6 +45,7 @@ const OVERLAYS: { key: Overlay; label: string }[] = [
 ];
 
 function Header({ inst, quote }: { inst: Instrument; quote?: Quote }) {
+  const { can } = useAuth();
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div>
@@ -53,6 +57,7 @@ function Header({ inst, quote }: { inst: Instrument; quote?: Quote }) {
           {inst.asset_class.toUpperCase()} · {inst.exchange} · {inst.currency}
           {inst.sector && ` · ${inst.sector}`}{inst.industry && ` / ${inst.industry}`} · Exchange tz {inst.timezone}
         </p>
+        {can("standard") && <div className="mt-2"><WatchButton instrumentId={inst.id} /></div>}
       </div>
       {quote && (
         <div className="text-right">
@@ -159,22 +164,84 @@ export function InstrumentDetail() {
 }
 
 function ResearchCard({ instrumentId }: { instrumentId: string }) {
+  const { can } = useAuth();
   const runs = useQuery({ queryKey: ["runs", instrumentId], queryFn: () => research.list(instrumentId, "5") });
+  const reports = useQuery({ queryKey: ["reports", instrumentId], queryFn: () => research.reports(undefined, instrumentId) });
+  const active = runs.data?.filter((r) => r.status === "queued" || r.status === "running") ?? [];
+  const history = reports.data ?? [];
   return (
-    <Card title="Research" actions={
+    <Card title="Research history" actions={can("analyst") &&
       <Link to={`/research?instrument=${instrumentId}`} className="rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white">Run research</Link>}>
-      {runs.isLoading ? <Loading /> : runs.data?.length ? (
-        <ul className="space-y-2 text-sm">
-          {runs.data.map((r) => (
-            <li key={r.id} className="flex items-center justify-between gap-2">
-              <Link to={`/research/${r.id}`} className="hover:underline">{formatUtc(r.started_at)}</Link>
-              <RunStatusBadge status={r.status} />
-            </li>
-          ))}
-        </ul>
-      ) : <p className="text-sm text-ink-400">No research runs for this instrument yet.</p>}
-      <p className="mt-3 text-xs text-ink-400">Outlook labels and bullish/bearish evidence synthesis arrive in Phase 4.</p>
+      {active.map((r) => (
+        <p key={r.id} className="mb-2 flex items-center justify-between text-sm">
+          <Link to={`/research/${r.id}`} className="hover:underline">{formatUtc(r.started_at)}</Link><RunStatusBadge status={r.status} />
+        </p>
+      ))}
+      {reports.isLoading ? <Loading /> : history.length ? (
+        <ol className="max-h-96 space-y-3 overflow-auto text-sm">
+          {history.map((rep, idx) => {
+            const prev = history[idx + 1];
+            return (
+              <li key={rep.run_id} className="border-t border-ink-700 pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <Link to={`/research/${rep.run_id}`} className="hover:underline">{rep.generated_at ? formatUtc(rep.generated_at) : rep.run_id.slice(0, 8)}</Link>
+                  <span className="text-xs text-ink-400">{rep.mode}{rep.status !== "completed" && ` · ${rep.status}`}</span>
+                </div>
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                  {rep.outlooks.map((o) => {
+                    const before = prev?.outlooks.find((p) => p.horizon === o.horizon);
+                    const changed = before && before.label !== o.label;
+                    return (
+                      <span key={o.horizon} className="flex items-center gap-1 text-xs text-ink-400">
+                        {o.horizon}<OutlookBadge label={o.label} text={o.label_text} />
+                        {changed && <span className="text-warn" title={`Was ${before.label_text}`}>changed</span>}
+                      </span>
+                    );
+                  })}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      ) : !active.length && <p className="text-sm text-ink-400">No research reports for this instrument yet.</p>}
     </Card>
+  );
+}
+
+function WatchButton({ instrumentId }: { instrumentId: string }) {
+  const qc = useQueryClient();
+  const lists = useQuery({ queryKey: ["watchlists"], queryFn: monitoring.watchlists });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["watchlists"] });
+  const add = useMutation({
+    mutationFn: async (id: string) => {
+      const target = id === "new" ? (await monitoring.createWatchlist("My watchlist")).id : id;
+      return monitoring.addItem(target, instrumentId);
+    },
+    onSuccess: refresh,
+  });
+  const remove = useMutation({ mutationFn: (id: string) => monitoring.removeItem(id, instrumentId), onSuccess: refresh });
+  if (!lists.data) return null;
+  const containing = lists.data.filter((w) => w.items.some((i) => i.instrument.id === instrumentId));
+  const others = lists.data.filter((w) => !containing.includes(w));
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs">
+      {containing.map((w) => (
+        <span key={w.id} className="flex items-center gap-1 rounded-full border border-accent/40 px-2 py-0.5 text-accent-soft">
+          <Star size={12} aria-hidden className="fill-current" /> {w.name}
+          <button aria-label={`Remove from ${w.name}`} className="hover:text-white" onClick={() => remove.mutate(w.id)}>×</button>
+        </span>
+      ))}
+      {(others.length > 0 || lists.data.length === 0) && (
+        <select aria-label="Add to watchlist" value="" onChange={(e) => add.mutate(e.target.value)}
+          className="rounded-lg border border-ink-700 bg-ink-900 px-2 py-1">
+          <option value="" disabled>+ Watchlist</option>
+          {others.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+          {lists.data.length === 0 && <option value="new">Create “My watchlist”</option>}
+        </select>
+      )}
+      <Link to="/alerts" className="text-accent-soft hover:underline">Alerts</Link>
+      {(add.error ?? remove.error) && <span role="alert" className="text-down">{((add.error ?? remove.error) as Error).message}</span>}
+    </div>
   );
 }
 

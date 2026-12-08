@@ -5,13 +5,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.deps import require
 from app.api.v1.routes import AssetClass, _instrument
 from app.db.session import get_db
 from app.models import Forecast, ForecastOutcome, Instrument, ModelEvaluation
 from app.quantitative.horizons import HORIZONS
 from app.services import forecasting
 
-router = APIRouter(prefix="/api/v1")
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require("readonly"))])
 DISCLAIMER = ("Forecasts are probabilistic estimates from statistical models, not predictions or investment advice. "
               "Check the calibration status: only 'validated' models beat the random-walk baseline out of sample.")
 
@@ -79,7 +80,7 @@ def list_forecasts(inst: Instrument = Depends(_instrument), db: Session = Depend
     return _response(db, forecasting.latest(db, inst.id))
 
 
-@router.post("/instruments/{instrument_id}/forecasts", status_code=201)
+@router.post("/instruments/{instrument_id}/forecasts", status_code=201, dependencies=[Depends(require("analyst"))])
 def generate_forecasts(body: GenerateRequest, inst: Instrument = Depends(_instrument), db: Session = Depends(get_db)):
     try:
         forecasts = forecasting.generate(db, inst, body.horizons)

@@ -1,34 +1,41 @@
-"""Admin API. Protected by ADMIN_API_TOKEN (bearer) until role-based access arrives in Phase 5."""
+"""Admin API: a signed-in administrator, or the ADMIN_API_TOKEN bearer token for scripts."""
 
 import hmac
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.api.deps import COOKIE
 from app.core.cache import get_cache
 from app.core.config import get_settings
 from app.db.session import get_db, get_session_factory
 from app.llm.secrets import SecretStoreUnavailable
-from app.models import AgentRun, AuditLog, LLMModel, LLMProvider
+from app.models import ROLES, AgentRun, AuditLog, LLMModel, LLMProvider, User
 from app.quantitative.horizons import HORIZONS
-from app.services import data_providers, forecasting, llm_config, market_data
+from app.services import auth, data_providers, forecasting, llm_config, market_data, reference_data, scheduler, usage
 from app.services import news as news_service
 
 ACTOR = "admin-token"
 
 
-def require_admin(authorization: str | None = Header(None)) -> str:
-    token = get_settings().admin_api_token
-    if not token:
-        raise HTTPException(503, "admin API disabled: set ADMIN_API_TOKEN")
+def require_admin(request: Request, authorization: str | None = Header(None), db: Session = Depends(get_db)) -> str:
+    """A signed-in administrator, or the ADMIN_API_TOKEN bearer token (for scripts and automation)."""
     supplied = (authorization or "").removeprefix("Bearer ").strip()
-    if not supplied or not hmac.compare_digest(supplied.encode(), token.encode()):
+    if supplied:
+        token = get_settings().admin_api_token
+        if token and hmac.compare_digest(supplied.encode(), token.encode()):
+            return ACTOR
         raise HTTPException(401, "invalid admin token", headers={"WWW-Authenticate": "Bearer"})
-    return ACTOR
+    user = auth.session_user(db, request.cookies.get(COOKIE))
+    if user is None:
+        raise HTTPException(401, "sign in required")
+    if user.role != "admin":
+        raise HTTPException(403, "requires the admin role")
+    return f"user:{user.email}"
 
 
 router = APIRouter(prefix="/api/v1/admin", dependencies=[Depends(require_admin)])
@@ -122,8 +129,25 @@ def test_provider(provider_id: str, db: Session = Depends(get_db), actor: str = 
 @router.get("/models")
 def list_models(db: Session = Depends(get_db)):
     return [{"id": m.id, "provider_id": m.provider_id, "model_name": m.model_name, "enabled": m.enabled,
-             "context_window": m.context_window}
+             "context_window": m.context_window, "input_cost_per_mtok": m.input_cost_per_mtok,
+             "output_cost_per_mtok": m.output_cost_per_mtok}
             for m in db.scalars(select(LLMModel).order_by(LLMModel.provider_id, LLMModel.model_name))]
+
+
+class ModelPrice(BaseModel):
+    input_cost_per_mtok: float | None = Field(None, ge=0, le=10000)  # USD per million tokens; null = unpriced
+    output_cost_per_mtok: float | None = Field(None, ge=0, le=10000)
+
+
+@router.patch("/models/{model_id}")
+def update_model_price(model_id: str, body: ModelPrice, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    m = db.get(LLMModel, model_id)
+    if m is None:
+        raise HTTPException(404, "model not found")
+    m.input_cost_per_mtok, m.output_cost_per_mtok = body.input_cost_per_mtok, body.output_cost_per_mtok
+    llm_config.audit(db, actor, "update", "llm_model", f"{m.provider_id}/{m.model_name}", body.model_dump())
+    db.commit()
+    return {"id": m.id, "input_cost_per_mtok": m.input_cost_per_mtok, "output_cost_per_mtok": m.output_cost_per_mtok}
 
 
 @router.post("/models", status_code=201)
@@ -190,6 +214,63 @@ def test_data_provider(provider_id: str, db: Session = Depends(get_db), actor: s
     return _data_guard(data_providers.test, db, actor, provider_id)
 
 
+class UserCreate(BaseModel):
+    email: str = Field(max_length=254)
+    name: str = Field("", max_length=200)
+    role: Literal[ROLES] = "standard"  # type: ignore[valid-type]
+    password: str = Field(min_length=10, max_length=200)
+
+
+class UserUpdate(BaseModel):
+    name: str | None = Field(None, max_length=200)
+    role: Literal[ROLES] | None = None  # type: ignore[valid-type]
+    active: bool | None = None
+    password: str | None = Field(None, min_length=10, max_length=200)  # reset: user must change it at next sign-in
+
+
+@router.get("/users")
+def list_users(db: Session = Depends(get_db)):
+    return [auth.view(u) for u in db.scalars(select(User).order_by(User.email))]
+
+
+@router.post("/users", status_code=201)
+def create_user(body: UserCreate, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    try:
+        return auth.view(auth.create_user(db, body.email, body.name, body.role, body.password, actor))
+    except auth.AuthError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@router.patch("/users/{user_id}")
+def update_user(user_id: str, body: UserUpdate, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    try:
+        return auth.view(auth.update_user(db, user_id, body.model_dump(exclude_unset=True), actor))
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    except auth.AuthError as e:
+        raise HTTPException(422, str(e)) from e
+
+
+class ReferenceSettings(BaseModel):
+    sec_user_agent: str | None = Field(None, max_length=200)
+
+
+@router.get("/reference-data")
+def get_reference_settings(db: Session = Depends(get_db)):
+    return reference_data.settings_view(db)
+
+
+@router.patch("/reference-data")
+def patch_reference_settings(body: ReferenceSettings, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    try:
+        out = reference_data.set_sec_user_agent(db, body.sec_user_agent)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    llm_config.audit(db, actor, "update", "reference_data", "sec_edgar", {"sec_user_agent_set": bool(out["sec_user_agent"])})
+    db.commit()
+    return out
+
+
 @router.get("/data-routing")
 def get_data_routing(db: Session = Depends(get_db)):
     return data_providers.routing_view(db)
@@ -240,6 +321,51 @@ def forecasts_evaluate_outcomes(db: Session = Depends(get_db), actor: str = Depe
     llm_config.audit(db, actor, "evaluate", "forecast_outcomes", None, {"evaluated": n})
     db.commit()
     return {"evaluated": n}
+
+
+class ScheduleUpdate(BaseModel):
+    enabled: bool | None = None
+    interval_minutes: int | None = Field(None, ge=5, le=10080)
+    max_runs: int | None = Field(None, ge=1, le=20)  # watchlist_research only
+
+
+@router.get("/schedules")
+def list_schedules(db: Session = Depends(get_db)):
+    return scheduler.overview(db)
+
+
+@router.get("/schedules/runs")
+def schedule_runs(job: str | None = None, limit: int = Query(50, ge=1, le=200), db: Session = Depends(get_db)):
+    return scheduler.history(db, job, limit)
+
+
+@router.patch("/schedules/{job}")
+def update_schedule(job: str, body: ScheduleUpdate, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    changes = body.model_dump(exclude_none=True)
+    if "max_runs" in changes and job != "watchlist_research":
+        raise HTTPException(422, "max_runs applies to watchlist_research only")
+    try:
+        cfg = scheduler.update(db, job, changes)
+    except LookupError as e:
+        raise HTTPException(404, str(e)) from e
+    llm_config.audit(db, actor, "update", "schedule", job, changes)
+    db.commit()
+    return cfg
+
+
+@router.post("/schedules/{job}/run", status_code=202)
+def run_schedule(job: str, tasks: BackgroundTasks, db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    if job not in scheduler.JOBS:
+        raise HTTPException(404, "unknown job")
+    llm_config.audit(db, actor, "run", "schedule", job, {})
+    db.commit()
+    tasks.add_task(scheduler.run_job, job, "manual")
+    return {"status": "queued"}
+
+
+@router.get("/usage")
+def usage_report(days: int = Query(30, ge=1, le=365), db: Session = Depends(get_db)):
+    return usage.report(db, days)
 
 
 @router.get("/system/health")

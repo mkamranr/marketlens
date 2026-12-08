@@ -89,15 +89,29 @@ export interface DataStatus {
   }[];
 }
 
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
+/** Fired when the server says the session is missing or expired; the auth provider shows the sign-in page. */
+export const AUTH_REQUIRED = "marketlens:auth-required";
+
+async function parse<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    if (res.status === 401 && !res.url.endsWith("/auth/login")) window.dispatchEvent(new Event(AUTH_REQUIRED));
+    const detail = await res.json().then((j) => j.detail, () => res.statusText);
+    throw new ApiError(typeof detail === "string" ? detail : `${res.status} ${JSON.stringify(detail)}`, res.status);
+  }
+  return (res.status === 204 ? undefined : res.json()) as Promise<T>;
+}
+
 async function get<T>(path: string, params?: Record<string, string | string[] | undefined>): Promise<T> {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params ?? {})) {
     if (v === undefined) continue;
     for (const item of Array.isArray(v) ? v : [v]) qs.append(k, item);
   }
-  const res = await fetch(`/api/v1${path}${qs.size ? `?${qs}` : ""}`);
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json() as Promise<T>;
+  return parse<T>(await fetch(`/api/v1${path}${qs.size ? `?${qs}` : ""}`));
 }
 
 export const api = {
@@ -294,7 +308,8 @@ export interface Report {
   };
   historical_patterns?: Section & { by_horizon?: Record<string, Analogue> | null };
   fundamentals?: Section & {
-    data?: { available: boolean; reason?: string; status?: string; fetched_at?: string; latest_quarter?: string | null;
+    data?: { available: boolean; reason?: string; status?: string; fetched_at?: string; period_end?: string; filed?: string | null;
+      form?: string | null; url?: string; price_used?: number | null; entity_name?: string;
       sector?: string | null; industry?: string | null; currency?: string | null; metrics?: Record<string, number>; source_id?: string } | null;
     assessment?: { summary: string; valuation_context: string; limitations: string[];
       observations: { metric: string; value: number; assessment: "supportive" | "concerning" | "neutral"; interpretation: string }[];
@@ -337,16 +352,11 @@ export interface NewsArticle {
 }
 
 async function send<T>(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<T> {
-  const res = await fetch(`/api/v1${path}`, {
+  return parse<T>(await fetch(`/api/v1${path}`, {
     method,
     headers: { "Content-Type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const detail = await res.json().then((j) => j.detail, () => res.statusText);
-    throw new Error(typeof detail === "string" ? detail : `${res.status} ${JSON.stringify(detail)}`);
-  }
-  return res.json() as Promise<T>;
+  }));
 }
 
 // crypto.randomUUID only exists in secure contexts (https/localhost); plain-http deployments need a fallback.
@@ -361,7 +371,7 @@ export const research = {
   report: (id: string) => get<Report>(`/research/${id}/report`),
   retry: (id: string) => send<ResearchRun>("POST", `/research/${id}/retry`),
   news: (instrumentId: string) => get<NewsArticle[]>(`/instruments/${instrumentId}/news`),
-  reports: (asset_class?: string) => get<ReportSummary[]>("/reports", { asset_class }),
+  reports: (asset_class?: string, instrument_id?: string) => get<ReportSummary[]>("/reports", { asset_class, instrument_id }),
 };
 
 export interface ReportSummary {
@@ -475,6 +485,8 @@ export interface LLMProvider {
   updated_at: string;
 }
 
+export interface ReferenceSettings { sec_user_agent: string | null; sec_user_agent_source: "settings" | "env" | null }
+
 export interface AgentConfig {
   name: string;
   label: string;
@@ -537,14 +549,44 @@ export interface DataRouting {
   available: string[];
 }
 
-const TOKEN_KEY = "marketlens.adminToken";
-export const adminToken = {
-  get: () => sessionStorage.getItem(TOKEN_KEY) ?? "",
-  set: (t: string) => (t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY)),
-};
+export interface ModelPrice { id: string; provider_id: string; model_name: string; input_cost_per_mtok: number | null; output_cost_per_mtok: number | null }
+
+export interface JobRun {
+  id: number;
+  job: string;
+  trigger: "schedule" | "manual";
+  status: "running" | "ok" | "failed";
+  started_at: string;
+  finished_at: string | null;
+  detail: Record<string, unknown>;
+}
+
+export interface Schedule {
+  job: string;
+  description: string;
+  enabled: boolean;
+  interval_minutes: number;
+  max_runs?: number;
+  next_due: string | null;
+  running: boolean;
+  last_run: JobRun | null;
+}
+
+export interface Usage {
+  days: number;
+  since: string;
+  llm: {
+    models: { provider_id: string; model: string; calls: number; prompt_tokens: number; completion_tokens: number; cost_usd: number | null }[];
+    daily: { date: string; prompt_tokens: number; completion_tokens: number; cost_usd: number }[];
+    total_cost_usd: number | null;
+    unpriced_models: string[];
+  };
+  research_runs: ({ user: string; total: number } & Record<string, number | string>)[];
+  provider_calls: ({ provider_id: string; total: number } & Record<string, number | string>)[];
+}
 
 function adminSend<T>(method: string, path: string, body?: unknown) {
-  return send<T>(method, `/admin${path}`, body, { Authorization: `Bearer ${adminToken.get()}` });
+  return send<T>(method, `/admin${path}`, body);
 }
 
 export const admin = {
@@ -554,6 +596,8 @@ export const admin = {
   testProvider: (id: string) =>
     adminSend<{ ok: boolean; error: string | null; models: string[]; latency_ms: number }>("POST", `/providers/${id}/test`),
   addModel: (provider_id: string, model_name: string) => adminSend("POST", "/models", { provider_id, model_name }),
+  referenceData: () => adminSend<ReferenceSettings>("GET", "/reference-data"),
+  setReferenceData: (sec_user_agent: string | null) => adminSend<ReferenceSettings>("PATCH", "/reference-data", { sec_user_agent }),
   agents: () => adminSend<AgentConfig[]>("GET", "/agents"),
   updateAgent: (name: string, body: Partial<AgentConfig>) => adminSend<AgentConfig>("PATCH", `/agents/${name}`, body),
   newsSources: () => adminSend<NewsSourceStatus[]>("GET", "/news/sources"),
@@ -569,4 +613,108 @@ export const admin = {
   syncMarketData: () => adminSend<{ status: string }>("POST", "/market-data/sync"),
   backtestForecasts: () => adminSend<{ status: string }>("POST", "/forecasts/backtest", {}),
   evaluateOutcomes: () => adminSend<{ evaluated: number }>("POST", "/forecasts/evaluate-outcomes"),
+  users: () => adminSend<User[]>("GET", "/users"),
+  createUser: (body: { email: string; name: string; role: Role; password: string }) => adminSend<User>("POST", "/users", body),
+  updateUser: (id: string, body: Partial<{ name: string; role: Role; active: boolean; password: string }>) =>
+    adminSend<User>("PATCH", `/users/${id}`, body),
+  schedules: () => adminSend<Schedule[]>("GET", "/schedules"),
+  scheduleRuns: () => adminSend<JobRun[]>("GET", "/schedules/runs?limit=30"),
+  updateSchedule: (job: string, body: Partial<Pick<Schedule, "enabled" | "interval_minutes" | "max_runs">>) =>
+    adminSend<Schedule>("PATCH", `/schedules/${job}`, body),
+  runSchedule: (job: string) => adminSend<{ status: string }>("POST", `/schedules/${job}/run`),
+  usage: (days: number) => adminSend<Usage>("GET", `/usage?days=${days}`),
+  models: () => adminSend<ModelPrice[]>("GET", "/models"),
+  setModelPrice: (id: string, body: { input_cost_per_mtok: number | null; output_cost_per_mtok: number | null }) =>
+    adminSend<ModelPrice>("PATCH", `/models/${id}`, body),
+};
+
+// ---------------------------------------------------------------- accounts
+
+export type Role = "admin" | "analyst" | "standard" | "readonly";
+export const ROLE_RANK: Record<Role, number> = { readonly: 0, standard: 1, analyst: 2, admin: 3 };
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+  role: Role;
+  active: boolean;
+  must_change_password: boolean;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export const auth = {
+  me: () => get<User>("/auth/me"),
+  login: (email: string, password: string) => send<User>("POST", "/auth/login", { email, password }),
+  logout: () => send<void>("POST", "/auth/logout"),
+  changePassword: (current_password: string, new_password: string) =>
+    send<void>("POST", "/auth/password", { current_password, new_password }),
+};
+
+// ---------------------------------------------------------------- watchlists, alerts, notifications
+
+export interface LatestResearch {
+  run_id: string;
+  generated_at: string | null;
+  status: RunStatus;
+  outlooks: { horizon: string; label: OutlookLabel; label_text: string }[];
+}
+
+export interface Watchlist {
+  id: string;
+  name: string;
+  created_at: string;
+  items: {
+    instrument: Pick<Instrument, "id" | "symbol" | "name" | "asset_class" | "currency">;
+    added_at: string;
+    quote: Quote | null;
+    latest_research: LatestResearch | null;
+  }[];
+}
+
+export type AlertKind = "price_above" | "price_below" | "data_stale" | "outlook_change" | "material_news";
+
+export interface AlertRule {
+  id: string;
+  instrument: Pick<Instrument, "id" | "symbol" | "name">;
+  kind: AlertKind;
+  params: { threshold?: number };
+  condition: string;
+  active: boolean;
+  armed: boolean;
+  last_triggered_at: string | null;
+  created_at: string;
+}
+
+export interface Notification {
+  id: string;
+  kind: AlertKind | "research_finished";
+  title: string;
+  body: string;
+  trigger_condition: string;
+  link: string | null;
+  instrument_id: string | null;
+  alert_id: string | null;
+  created_at: string;
+  read_at: string | null;
+}
+
+export const monitoring = {
+  watchlists: () => get<Watchlist[]>("/watchlists"),
+  createWatchlist: (name: string) => send<Watchlist>("POST", "/watchlists", { name }),
+  renameWatchlist: (id: string, name: string) => send<Watchlist>("PATCH", `/watchlists/${id}`, { name }),
+  deleteWatchlist: (id: string) => send<void>("DELETE", `/watchlists/${id}`),
+  addItem: (id: string, instrument_id: string) => send<Watchlist>("POST", `/watchlists/${id}/items`, { instrument_id }),
+  removeItem: (id: string, instrumentId: string) => send<void>("DELETE", `/watchlists/${id}/items/${instrumentId}`),
+  alerts: (instrument_id?: string) => get<AlertRule[]>("/alerts", { instrument_id }),
+  createAlert: (instrument_id: string, kind: AlertKind, params: Record<string, number> = {}) =>
+    send<AlertRule>("POST", "/alerts", { instrument_id, kind, params }),
+  updateAlert: (id: string, body: { active?: boolean; params?: Record<string, number> }) =>
+    send<AlertRule>("PATCH", `/alerts/${id}`, body),
+  deleteAlert: (id: string) => send<void>("DELETE", `/alerts/${id}`),
+  notifications: (unread = false) =>
+    get<{ unread: number; items: Notification[] }>("/notifications", { unread: unread ? "true" : undefined }),
+  markRead: (id: string) => send<void>("POST", `/notifications/${id}/read`),
+  markAllRead: () => send<void>("POST", "/notifications/read-all"),
 };

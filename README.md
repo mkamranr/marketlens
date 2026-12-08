@@ -49,11 +49,26 @@ Phase 4:
   analogues, material news and downside risk. Conflicting evidence moves the label toward neutral; it is withheld as
   *Insufficient evidence* when data is synthetic or stale, validation fails or too little can be scored. LLMs explain
   but never set the label. Probability, interval, evidence quality, calibration and completeness are shown separately.
-- **Fundamentals and US macro series** from Alpha Vantage (cached in `reference_snapshots`, 7 / 3 days), risk metrics
+- **Fundamentals** from SEC EDGAR XBRL filings (latest 10-K; P/E, price/sales and market cap computed from the latest
+  close) and **US macro series** from Alpha Vantage (cached in `reference_snapshots`, 7 / 3 days), risk metrics
   (volatility, drawdown, VaR/ES, liquidity), benchmark correlation/beta, analytical zones with methodology,
   invalidation and uncertainty. Every LLM factor must cite a data series or quote an article; contrarian challenges
   must cite existing findings.
 - **Reports** page listing finished runs with their outlook, validation and data freshness.
+
+Phase 5:
+- **Accounts and roles**: local accounts (argon2id), server-side sessions in an httpOnly cookie, login throttling.
+  Roles: *readonly* (view) < *standard* (+ watchlists, alerts) < *analyst* (+ run research and forecasts) < *admin*
+  (+ Settings). The first admin comes from `INITIAL_ADMIN_EMAIL` / `INITIAL_ADMIN_PASSWORD`; admins add users in
+  **Settings → Users** (users choose their own password at first sign-in).
+- **Watchlists** with latest price, freshness and research outlook per instrument; add from the instrument page.
+- **Alerts** (in-app): price closes above/below, stale data, research outlook change, high-materiality news. Each
+  notification shows its trigger condition, time and a link; price/stale alerts fire once and re-arm when cleared.
+  The creator of a research run is notified when it finishes.
+- **Scheduler** inside the backend (**Settings → Schedules**): market-data sync, news sync, alert checks, forecast
+  outcome scoring, cleanup, and optional daily quick research for watched instruments. Every run is recorded.
+- **Usage & cost**: LLM tokens per model with cost from admin-entered prices, research runs per user, provider calls.
+- **Research history** on the instrument page, marking horizons whose outlook changed since the previous report.
 
 ## Repository layout
 
@@ -94,7 +109,9 @@ python -m venv .venv
 .venv/Scripts/python -m pip install -e ".[dev]"     # Linux/macOS: .venv/bin/python
 .venv/Scripts/python -m alembic upgrade head
 .venv/Scripts/python -m app.scripts.seed            # idempotent; backfills demo history
-.venv/Scripts/python -m uvicorn app.main:app --reload --port 8000
+# first start only: creates the first admin account when no user exists
+INITIAL_ADMIN_EMAIL=you@example.com INITIAL_ADMIN_PASSWORD='at-least-10-chars' \
+  .venv/Scripts/python -m uvicorn app.main:app --reload --port 8000
 # API docs: http://localhost:8000/docs
 
 # frontend (Node 20+)
@@ -114,7 +131,7 @@ The backend container runs migrations and the (idempotent) seed on start.
 
 ## Configure market data (Settings page)
 
-1. Set `ADMIN_API_TOKEN` and `MARKETLENS_SECRET_KEY`, open **Settings -> Market data providers**.
+1. Set `MARKETLENS_SECRET_KEY`, sign in as an admin, open **Settings -> Market data providers**.
 2. For each provider press **Configure**, paste the API key (stored encrypted, never shown again), **Enable**, then **Test**.
    Alternatively set `MASSIVE_API_KEY`, `MARKETSTACK_API_KEY`, `PYTH_PRO_API_KEY`, `ALPHAVANTAGE_API_KEY` in the environment.
 3. **Market data routing** picks a primary and a fallback provider per asset class. Defaults:
@@ -142,8 +159,8 @@ How it behaves:
 
 ## Configure your LLM (Settings page)
 
-1. Set `ADMIN_API_TOKEN` and `MARKETLENS_SECRET_KEY` in `.env` and restart the backend.
-2. Open **Settings**, enter the admin token, click **Add provider**:
+1. Set `MARKETLENS_SECRET_KEY` in `.env` and restart the backend.
+2. Sign in as an admin, open **Settings → LLM & agents**, click **Add provider**:
    - vLLM / LM Studio / OpenRouter → type *OpenAI-compatible*, base URL like `http://your-server:8000/v1`
    - Ollama → type *Ollama*, base URL like `http://your-server:11434`
    - From inside Docker, an LLM on the same host is reachable at `http://host.docker.internal:<port>`.
@@ -176,7 +193,10 @@ cd apps/frontend && npm test && npm run typecheck && npm run build
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/v1/health` | DB + cache status |
+| GET | `/api/v1/health` | DB + cache status (the only endpoint without sign-in) |
+| POST | `/api/v1/auth/login`, `/logout`, `/refresh`, `/password`; GET `/auth/me` | session cookie `ml_session` |
+| * | `/api/v1/watchlists[/{id}[/items[/{instrument_id}]]]` | own watchlists (standard+) |
+| * | `/api/v1/alerts[/{id}]`; GET `/notifications`, POST `/notifications/{id}/read`, `/notifications/read-all` | own alerts and notifications |
 | GET | `/api/v1/instruments/search?q=&asset_class=&limit=` | exact symbol matches ranked first |
 | GET | `/api/v1/instruments/{id}` | |
 | GET | `/api/v1/instruments/{id}/quote` | price, previous close, change, freshness, market status |
@@ -190,7 +210,8 @@ cd apps/frontend && npm test && npm run typecheck && npm run build
 | POST | `/api/v1/research/{id}/retry` | new run for a failed/partial run |
 | GET/POST | `/api/v1/instruments/{id}/forecasts` | latest forecasts per horizon/model; POST `{horizons}` generates |
 | GET | `/api/v1/forecasts/{id}`, `/api/v1/forecasts/performance?horizon=&asset_class=` | forecast detail with evaluation; pooled backtest + live outcome metrics |
-| * | `/api/v1/admin/providers`, `/models`, `/agents`, `/news/*`, `/system/health`, `/audit-logs` | `Authorization: Bearer $ADMIN_API_TOKEN` |
+| * | `/api/v1/admin/providers`, `/models`, `/agents`, `/news/*`, `/system/health`, `/audit-logs` | admin session, or `Authorization: Bearer $ADMIN_API_TOKEN` for scripts |
+| * | `/api/v1/admin/users`, `/schedules[/{job}[/run]]`, `/schedules/runs`, `/usage?days=`, PATCH `/models/{id}` | users, jobs, usage and model prices |
 | * | `/api/v1/admin/data-providers[/{id}[/test]]`, `/data-routing`, `/market-data/sync` | market-data keys, budgets, routing, sync |
 | POST | `/api/v1/admin/forecasts/backtest`, `/admin/forecasts/evaluate-outcomes` | re-run walk-forward evaluation; score due forecasts |
 
@@ -200,8 +221,7 @@ cd apps/frontend && npm test && npm run typecheck && npm run build
   responses, not yet against live accounts. Exchange holidays are not modelled (a holiday costs one extra call).
 - Daily bars only (weekly/monthly are resampled); no intraday data or VWAP.
 - Market calendar models weekends but not exchange holidays.
-- No user login/RBAC yet (Phase 5); only admin endpoints are protected (shared token). Do not expose the stack to
-  untrusted networks.
+- Notifications are in-app only (no email/webhook). Set `COOKIE_SECURE=true` when serving over HTTPS.
 - Research runs execute in the API process (background tasks), not a separate worker; one API worker is assumed.
 - No outlook label, forecasts, fundamentals, macro, risk or contrarian agents yet (Phases 3–4).
 - Docker Compose files have not been run on this development PC (no Docker); verify on the server.

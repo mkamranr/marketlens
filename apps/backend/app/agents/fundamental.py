@@ -9,13 +9,14 @@ from app.agents.schemas import FundamentalAssessment
 from app.llm.clients import LLMError
 from app.llm.gateway import LLMGateway
 from app.models import Instrument
-from app.services import reference_data
+from app.services import market_data, reference_data
 
 TASK = "fundamental_analysis"
 
 
 def run(db: Session, gateway: LLMGateway, inst: Instrument) -> AgentOutcome:
-    data = reference_data.fundamentals(db, inst)
+    latest = market_data._latest_bar(db, inst)
+    data = reference_data.fundamentals(db, inst, price=latest.close if latest else None)
     if inst.asset_class != "equity":
         return AgentOutcome(output={"data": data}, skipped=data["reason"])
     if not data["available"]:
@@ -23,9 +24,9 @@ def run(db: Session, gateway: LLMGateway, inst: Instrument) -> AgentOutcome:
     warnings = [] if data["status"] in ("fresh", "cached") else \
         [f"Fundamentals are from an older cached copy (fetched {data['fetched_at']})."]
     metrics = data["metrics"]
-    facts = {"instrument": {"symbol": inst.symbol, "name": inst.name, "sector": data.get("sector") or inst.sector,
-                            "industry": data.get("industry") or inst.industry},
-             "latest_quarter": data.get("latest_quarter"), "currency": data.get("currency"), "metrics": metrics}
+    facts = {"instrument": {"symbol": inst.symbol, "name": inst.name, "sector": inst.sector, "industry": inst.industry},
+             "fiscal_year_end": data["period_end"], "filed": data.get("filed"), "currency": data.get("currency"),
+             "valuation_price": data.get("price_used"), "metrics": metrics}
     try:
         res = gateway.structured(TASK, FUNDAMENTAL_SYSTEM, with_facts("Assess these company metrics.", facts),
                                  FundamentalAssessment)

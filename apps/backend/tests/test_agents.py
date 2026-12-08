@@ -45,6 +45,7 @@ def test_unverified_numbers():
     facts = [63.640712, 0.67963]
     assert unverified_numbers("RSI is 63.64 and MACD hist 0.68; RSI(14) above 50", facts) == []
     assert unverified_numbers("Target price 250 and RSI 63.6", facts) == ["250"]
+    assert unverified_numbers("The 10-year yield and 150-day trend; price 7", facts) == ["7"]
 
 
 def test_technical_agent_rejects_invented_values(db):

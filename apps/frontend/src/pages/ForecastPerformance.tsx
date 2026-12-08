@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PlayCircle } from "lucide-react";
 import { useState } from "react";
+import { useAuth } from "../components/Auth";
 import { CalibrationChart, HORIZON_ORDER, modelColor, modelLabel, StatusTag } from "../components/Forecasts";
 import { Card, ErrorState, InfoTip, Loading, Segmented } from "../components/ui";
 import { formatNumber, formatUtc } from "../lib/format";
-import { admin, adminToken, forecasts, type PerformanceRow } from "../services/api";
+import { admin, forecasts, type PerformanceRow } from "../services/api";
 
 export const ASSET_CLASSES = [["", "All asset classes"], ["equity", "Stocks"], ["etf", "ETFs"], ["index", "Indices"],
   ["crypto", "Crypto"], ["forex", "Forex"], ["commodity", "Commodities"]] as const;
@@ -56,7 +57,7 @@ export function ForecastPerformance() {
   });
   const backtest = useMutation({ mutationFn: admin.backtestForecasts,
     onSuccess: () => setTimeout(() => qc.invalidateQueries({ queryKey: ["forecast-performance"] }), 15_000) });
-  const isAdmin = !!adminToken.get();
+  const isAdmin = useAuth().can("admin");
 
   const rows = (perf.data?.backtest ?? []).filter((r) => r.horizon === horizon);
   const baseline = rows.find((r) => r.model_id.startsWith("random_walk"));

@@ -21,6 +21,12 @@ class Settings(BaseSettings):
     # Key used to encrypt LLM API keys entered in the UI. Required to store such keys.
     marketlens_secret_key: str | None = None
     news_bundle_dir: Path | None = None
+    # Accounts: the first admin is created from these when no user exists. Sessions are httpOnly cookies.
+    initial_admin_email: str | None = None
+    initial_admin_password: str | None = None
+    session_days: int = 7
+    cookie_secure: bool = False  # set true when served over HTTPS
+    scheduler_enabled: bool = True  # in-process background jobs (market/news sync, alerts, ...)
 
 
 @lru_cache

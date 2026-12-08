@@ -1,34 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, PlugZap, RefreshCw } from "lucide-react";
+import { PlugZap, RefreshCw } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { SchedulesPanel, UsagePanel, UsersPanel } from "../components/AdminPanels";
 import { MarketDataSettings } from "../components/DataProviders";
 import { Tag } from "../components/research";
 import { Card, ErrorState, Loading } from "../components/ui";
 import { formatUtc } from "../lib/format";
-import { admin, adminToken, type AgentConfig, type LLMProvider } from "../services/api";
+import { admin, type AgentConfig, type LLMProvider } from "../services/api";
 
 const input = "w-full rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-sm";
 const btn = "rounded-lg border border-ink-600 px-3 py-1.5 text-sm hover:bg-ink-700 disabled:opacity-50";
 const primary = "rounded-lg bg-accent px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50";
-
-function TokenGate({ onSet }: { onSet: () => void }) {
-  const [value, setValue] = useState("");
-  return (
-    <div className="mx-auto max-w-md pt-10">
-      <Card title={<span className="flex items-center gap-2"><KeyRound size={18} aria-hidden /> Admin access</span>}>
-        <form onSubmit={(e) => { e.preventDefault(); adminToken.set(value.trim()); onSet(); }} className="space-y-3">
-          <p className="text-sm text-ink-300">
-            Enter the <code>ADMIN_API_TOKEN</code> configured on the server. It is kept only for this browser tab.
-          </p>
-          <input type="password" autoComplete="off" value={value} onChange={(e) => setValue(e.target.value)} className={input}
-            aria-label="Admin token" />
-          <button className={primary} disabled={!value.trim()}>Continue</button>
-        </form>
-      </Card>
-    </div>
-  );
-}
 
 function ProviderForm({ existing, onDone }: { existing?: LLMProvider; onDone: () => void }) {
   const qc = useQueryClient();
@@ -164,6 +147,36 @@ function AgentRow({ a, providers }: { a: AgentConfig; providers: LLMProvider[] }
   );
 }
 
+function ReferenceData() {
+  const qc = useQueryClient();
+  const current = useQuery({ queryKey: ["admin", "reference"], queryFn: admin.referenceData });
+  const [value, setValue] = useState<string | null>(null);
+  const save = useMutation({ mutationFn: (v: string | null) => admin.setReferenceData(v),
+    onSuccess: () => { setValue(null); qc.invalidateQueries({ queryKey: ["admin", "reference"] }); } });
+  const shown = value ?? current.data?.sec_user_agent ?? "";
+  return (
+    <Card title="Reference data · SEC EDGAR">
+      <p className="mb-3 text-sm text-ink-300">
+        Company fundamentals come from SEC filings (free, no key). SEC requires automated clients to identify themselves
+        with a name and contact email in the User-Agent; requests without one are refused. US-listed companies only.
+      </p>
+      {current.isLoading ? <Loading /> : current.error ? <ErrorState error={current.error} /> : (
+        <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); save.mutate(shown.trim() || null); }}>
+          <label className="min-w-72 flex-1 text-sm"><span className="mb-1 block text-ink-300">SEC contact (User-Agent)</span>
+            <input value={shown} onChange={(e) => setValue(e.target.value)} placeholder="Your Company Name you@yourcompany.example"
+              className={input} maxLength={200} /></label>
+          <button className={primary} disabled={save.isPending || value === null}>Save</button>
+          <span className="text-xs text-ink-400">
+            {current.data?.sec_user_agent_source === "settings" ? "Set in Settings" :
+              current.data?.sec_user_agent_source === "env" ? "Using SEC_USER_AGENT from the environment" : "Not set: fundamentals unavailable"}
+          </span>
+          {save.error && <span role="alert" className="w-full text-sm text-down">{(save.error as Error).message}</span>}
+        </form>
+      )}
+    </Card>
+  );
+}
+
 function NewsSources() {
   const qc = useQueryClient();
   const sources = useQuery({ queryKey: ["admin", "news"], queryFn: admin.newsSources });
@@ -205,34 +218,24 @@ function NewsSources() {
   );
 }
 
-function AdminConsole({ onLogout }: { onLogout: () => void }) {
+const TABS = [
+  { value: "data", label: "Data sources" },
+  { value: "llm", label: "LLM & agents" },
+  { value: "users", label: "Users" },
+  { value: "schedules", label: "Schedules" },
+  { value: "usage", label: "Usage & cost" },
+  { value: "system", label: "System & audit" },
+] as const;
+type Tab = (typeof TABS)[number]["value"];
+
+function LlmSettings() {
   const [adding, setAdding] = useState(false);
-  const providers = useQuery({ queryKey: ["admin", "providers"], queryFn: admin.providers, retry: false });
-  const agents = useQuery({ queryKey: ["admin", "agents"], queryFn: admin.agents, enabled: providers.isSuccess });
-  const health = useQuery({ queryKey: ["admin", "health"], queryFn: admin.health, enabled: providers.isSuccess });
-  const audit = useQuery({ queryKey: ["admin", "audit"], queryFn: admin.auditLogs, enabled: providers.isSuccess });
-
+  const providers = useQuery({ queryKey: ["admin", "providers"], queryFn: admin.providers });
+  const agents = useQuery({ queryKey: ["admin", "agents"], queryFn: admin.agents });
   if (providers.isLoading) return <Loading />;
-  if (providers.error) {
-    return (
-      <div className="mx-auto max-w-md pt-10 text-center">
-        <ErrorState error={providers.error} />
-        <button className={btn} onClick={onLogout}>Enter a different token</button>
-      </div>
-    );
-  }
+  if (providers.error) return <ErrorState error={providers.error} />;
   return (
-    <div className="mx-auto max-w-6xl space-y-6">
-      <div className="flex items-end justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold">Settings</h1>
-          <p className="text-sm text-ink-400">Market data providers, LLM providers, agent routing, news sources and audit history. Changes are audit-logged.</p>
-        </div>
-        <button className={btn} onClick={onLogout}>Sign out</button>
-      </div>
-
-      <MarketDataSettings />
-
+    <div className="space-y-6">
       <Card title="LLM providers" actions={!adding && <button className={primary} onClick={() => setAdding(true)}>Add provider</button>}>
         {adding && <div className="mb-4"><ProviderForm onDone={() => setAdding(false)} /></div>}
         <p className="mb-2 text-xs text-ink-400">
@@ -263,23 +266,28 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
           </>
         )}
       </Card>
+    </div>
+  );
+}
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <NewsSources />
-        <Card title="Recent agent failures">
-          {health.data?.recent_agent_failures.length ? (
-            <ul className="space-y-2 text-sm">
-              {health.data.recent_agent_failures.map((f, i) => (
-                <li key={i} className="border-t border-ink-700 pt-2">
-                  <Link to={`/research/${f.research_run_id}`} className="font-medium hover:underline">{f.agent}</Link>
-                  <span className="text-xs text-ink-400"> · {formatUtc(f.at)}</span>
-                  <p className="text-xs text-down">{f.error}</p>
-                </li>
-              ))}
-            </ul>
-          ) : <p className="text-sm text-ink-400">No failures recorded.</p>}
-        </Card>
-      </div>
+function SystemSettings() {
+  const health = useQuery({ queryKey: ["admin", "health"], queryFn: admin.health });
+  const audit = useQuery({ queryKey: ["admin", "audit"], queryFn: admin.auditLogs });
+  return (
+    <div className="space-y-6">
+      <Card title="Recent agent failures">
+        {health.data?.recent_agent_failures.length ? (
+          <ul className="space-y-2 text-sm">
+            {health.data.recent_agent_failures.map((f, i) => (
+              <li key={i} className="border-t border-ink-700 pt-2">
+                <Link to={`/research/${f.research_run_id}`} className="font-medium hover:underline">{f.agent}</Link>
+                <span className="text-xs text-ink-400"> · {formatUtc(f.at)}</span>
+                <p className="text-xs text-down">{f.error}</p>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-sm text-ink-400">No failures recorded.</p>}
+      </Card>
 
       <Card title="Audit log">
         {audit.data && (
@@ -300,8 +308,29 @@ function AdminConsole({ onLogout }: { onLogout: () => void }) {
 }
 
 export function Settings() {
-  const [hasToken, setHasToken] = useState(!!adminToken.get());
-  const qc = useQueryClient();
-  if (!hasToken) return <TokenGate onSet={() => { qc.removeQueries({ queryKey: ["admin"] }); setHasToken(true); }} />;
-  return <AdminConsole onLogout={() => { adminToken.set(""); qc.removeQueries({ queryKey: ["admin"] }); setHasToken(false); }} />;
+  const [params, setParams] = useSearchParams();
+  const tab = (TABS.some((t) => t.value === params.get("tab")) ? params.get("tab") : "data") as Tab;
+  return (
+    <div className="mx-auto max-w-6xl space-y-6">
+      <div>
+        <h1 className="text-2xl font-semibold">Settings</h1>
+        <p className="text-sm text-ink-400">Administration: data sources, LLMs, users, scheduled jobs, usage and audit history. Changes are audit-logged.</p>
+      </div>
+      <nav aria-label="Settings sections" className="flex flex-wrap gap-1 border-b border-ink-700">
+        {TABS.map((t) => (
+          <button key={t.value} type="button" aria-current={t.value === tab ? "page" : undefined}
+            onClick={() => setParams({ tab: t.value })}
+            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${t.value === tab ? "border-accent text-white" : "border-transparent text-ink-400 hover:text-white"}`}>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+      {tab === "data" && <div className="space-y-6"><MarketDataSettings /><ReferenceData /><NewsSources /></div>}
+      {tab === "llm" && <LlmSettings />}
+      {tab === "users" && <UsersPanel />}
+      {tab === "schedules" && <SchedulesPanel />}
+      {tab === "usage" && <UsagePanel />}
+      {tab === "system" && <SystemSettings />}
+    </div>
+  );
 }

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useAuth } from "../components/Auth";
 import { RunStatusBadge } from "../components/research";
 import { Card, ErrorState, Loading } from "../components/ui";
 import { formatUtc } from "../lib/format";
@@ -75,6 +76,7 @@ function StartForm() {
 }
 
 export function Research() {
+  const { can } = useAuth();
   const runs = useQuery({ queryKey: ["runs"], queryFn: () => research.list(undefined, "50"), refetchInterval: 5000 });
   return (
     <div className="mx-auto max-w-5xl space-y-6">
@@ -86,7 +88,7 @@ export function Research() {
           language models only explain it, and every claim cites its source.
         </p>
       </div>
-      <StartForm />
+      {can("analyst") ? <StartForm /> : <p className="text-sm text-ink-400">Running research requires the analyst role.</p>}
       <Card title="Recent runs">
         {runs.isLoading ? <Loading /> : runs.error ? <ErrorState error={runs.error} /> : runs.data!.length === 0 ? (
           <p className="text-sm text-ink-400">No research runs yet.</p>

@@ -1,24 +1,28 @@
-"""Company fundamentals and macro series from Alpha Vantage, cached in reference_snapshots.
+"""Company fundamentals (SEC EDGAR) and US macro series (Alpha Vantage), cached in reference_snapshots.
 
-Fundamentals change quarterly and macro series monthly, so long TTLs keep the free plan's daily budget for
-price data. When the provider is unavailable or the budget is used up, the last cached copy is returned with
-its fetch time; with no copy the caller reports the data as missing.
+Fundamentals change with each annual report and macro series monthly, so long TTLs keep request volume low.
+When a source is unavailable or its budget is used up, the last cached copy is returned with its fetch time;
+with no copy the caller reports the data as missing.
 """
 
 import logging
+import os
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Instrument, ReferenceSnapshot
-from app.providers import registry
+from app.models import Instrument, ReferenceSnapshot, SystemSetting
+from app.providers import registry, sec_edgar
 from app.providers.http import ProviderError
 
 log = logging.getLogger(__name__)
 PROVIDER = "alphavantage"
-OVERVIEW_TTL = timedelta(days=7)
+FACTS_TTL = timedelta(days=7)
+TICKERS_TTL = timedelta(days=7)
 MACRO_TTL = timedelta(days=3)
+SETTINGS_KEY = "reference_data"
 
 # id -> (label, query params, unit, how to summarize)
 MACRO_SERIES = {
@@ -28,71 +32,104 @@ MACRO_SERIES = {
     "unemployment": ("US unemployment rate", {"function": "UNEMPLOYMENT"}, "%", "level"),
 }
 
-OVERVIEW_FIELDS = {
-    "MarketCapitalization": "market_cap", "PERatio": "pe_ratio", "ForwardPE": "forward_pe",
-    "PriceToSalesRatioTTM": "price_to_sales", "PriceToBookRatio": "price_to_book", "EVToEBITDA": "ev_to_ebitda",
-    "ProfitMargin": "profit_margin", "OperatingMarginTTM": "operating_margin", "ReturnOnEquityTTM": "return_on_equity",
-    "QuarterlyRevenueGrowthYOY": "revenue_growth_yoy", "QuarterlyEarningsGrowthYOY": "earnings_growth_yoy",
-    "DilutedEPSTTM": "eps_ttm", "RevenueTTM": "revenue_ttm", "DividendYield": "dividend_yield",
-    "PayoutRatio": "payout_ratio", "Beta": "beta",
-}
-
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _cached(db: Session, kind: str, key: str, ttl: timedelta, fetch) -> tuple[dict | None, str]:
-    """Return (payload, status) where status is fresh | cached | stale_cache | unavailable: <reason>."""
+def _cached(db: Session, kind: str, key: str, ttl: timedelta, provider_id: str,
+            fetch: Callable[[], dict]) -> tuple[dict | None, str, datetime | None]:
+    """Return (payload, status, fetched_at); status is fresh | cached | stale_cache | unavailable: <reason>."""
     row = db.scalar(select(ReferenceSnapshot).where(ReferenceSnapshot.kind == kind, ReferenceSnapshot.key == key))
     if row and _now() - row.fetched_at < ttl:
-        return row.payload, "cached"
-    provider = registry.build(db, PROVIDER)
-    if provider is None:
-        return (row.payload, "stale_cache") if row else (None, "unavailable: Alpha Vantage is not enabled or has no API key")
+        return row.payload, "cached", row.fetched_at
     try:
-        payload = fetch(provider)
+        payload = fetch()
     except ProviderError as e:
         log.info("reference fetch failed", extra={"extra_fields": {"kind": kind, "key": key, "detail": str(e)}})
-        return (row.payload, "stale_cache") if row else (None, f"unavailable: {e}")
+        return (row.payload, "stale_cache", row.fetched_at) if row else (None, f"unavailable: {e}", None)
     if row is None:
-        row = ReferenceSnapshot(kind=kind, key=key, provider_id=PROVIDER)
+        row = ReferenceSnapshot(kind=kind, key=key, provider_id=provider_id)
         db.add(row)
     row.payload, row.fetched_at = payload, _now()
     db.commit()
-    return payload, "fresh"
+    return payload, "fresh", row.fetched_at
+
+
+def _alphavantage(db: Session):
+    provider = registry.build(db, PROVIDER)
+    if provider is None:
+        raise ProviderError("Alpha Vantage is not enabled or has no API key")
+    return provider
+
+
+# ---------------------------------------------------------------- settings
+
+def sec_user_agent(db: Session) -> str | None:
+    row = db.get(SystemSetting, SETTINGS_KEY)
+    return ((row.value_json or {}).get("sec_user_agent") if row else None) or os.environ.get("SEC_USER_AGENT") or None
+
+
+def settings_view(db: Session) -> dict:
+    row = db.get(SystemSetting, SETTINGS_KEY)
+    stored = (row.value_json or {}).get("sec_user_agent") if row else None
+    return {"sec_user_agent": stored, "sec_user_agent_source": "settings" if stored else
+            ("env" if os.environ.get("SEC_USER_AGENT") else None)}
+
+
+def set_sec_user_agent(db: Session, value: str | None) -> dict:
+    value = (value or "").strip() or None
+    if value and ("@" not in value or not 5 <= len(value) <= 200):
+        raise ValueError("SEC requires a name and contact email, e.g. 'Acme Research ops@acme.example'")
+    row = db.get(SystemSetting, SETTINGS_KEY) or SystemSetting(key=SETTINGS_KEY, value_json={})
+    row.value_json = {**(row.value_json or {}), "sec_user_agent": value}
+    db.merge(row)
+    db.commit()
+    return settings_view(db)
+
+
+# ---------------------------------------------------------------- fundamentals
+
+def fundamentals(db: Session, inst: Instrument, price: float | None = None) -> dict:
+    """Latest fiscal-year metrics from SEC filings for US-listed equities; other asset classes do not apply."""
+    if inst.asset_class != "equity":
+        return {"available": False, "reason": f"company fundamentals do not apply to {inst.asset_class} instruments"}
+    ua = sec_user_agent(db)
+    if not ua:
+        return {"available": False, "reason": "unavailable: set the SEC EDGAR contact in Settings > Reference data"}
+
+    tickers, status, _ = _cached(db, "sec_tickers", "all", TICKERS_TTL, "sec_edgar", lambda: sec_edgar.ticker_map(ua))
+    if tickers is None:
+        return {"available": False, "reason": status}
+    company = tickers.get(inst.symbol.upper())
+    if company is None:
+        return {"available": False, "reason": f"unavailable: {inst.symbol} is not an SEC registrant with XBRL filings"}
+
+    def fetch():
+        summary = sec_edgar.summarize(sec_edgar.company_facts(company["cik"], ua))
+        if summary is None:
+            raise ProviderError("sec_edgar: no annual revenue reported in XBRL filings")
+        return summary
+
+    summary, status, fetched_at = _cached(db, "sec_facts", inst.symbol.upper(), FACTS_TTL, "sec_edgar", fetch)
+    if summary is None:
+        return {"available": False, "reason": status}
+    cik = company["cik"]
+    return {"available": True, "provider": "sec_edgar", "status": status, "fetched_at": fetched_at.isoformat(),
+            "entity_name": summary.get("entity_name") or company["title"], "cik": cik,
+            "fiscal_year": summary.get("fiscal_year"), "period_end": summary["period_end"], "form": summary.get("form"),
+            "filed": summary.get("filed"), "accession": summary.get("accession"),
+            "shares_as_of": summary.get("shares_as_of"), "price_used": price, "currency": "USD",
+            "metrics": {**summary["metrics"], **sec_edgar.valuation(summary, price)},
+            "url": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik:010d}&type=10-K",
+            "source_id": f"sec:{cik}:{summary.get('accession') or summary['period_end']}"}
 
 
 def _num(v) -> float | None:
     try:
-        f = float(v)
+        return float(v)
     except (TypeError, ValueError):
         return None
-    return f
-
-
-def fundamentals(db: Session, inst: Instrument) -> dict:
-    """Company overview metrics for US-listed equities; other asset classes are not applicable."""
-    if inst.asset_class != "equity":
-        return {"available": False, "reason": f"company fundamentals do not apply to {inst.asset_class} instruments"}
-
-    def fetch(p):
-        body = p.query({"function": "OVERVIEW", "symbol": inst.provider_symbol})
-        if not body.get("Symbol"):
-            raise ProviderError("alphavantage: no overview for this symbol")
-        return body
-
-    raw, status = _cached(db, "overview", inst.provider_symbol, OVERVIEW_TTL, fetch)
-    if raw is None:
-        return {"available": False, "reason": status}
-    row = db.scalar(select(ReferenceSnapshot).where(ReferenceSnapshot.kind == "overview",
-                                                    ReferenceSnapshot.key == inst.provider_symbol))
-    metrics = {k: v for src, k in OVERVIEW_FIELDS.items() if (v := _num(raw.get(src))) is not None}
-    return {"available": True, "provider": PROVIDER, "status": status, "fetched_at": row.fetched_at.isoformat(),
-            "latest_quarter": raw.get("LatestQuarter"), "fiscal_year_end": raw.get("FiscalYearEnd"),
-            "sector": raw.get("Sector"), "industry": raw.get("Industry"), "currency": raw.get("Currency"),
-            "dividend_date": raw.get("DividendDate"), "ex_dividend_date": raw.get("ExDividendDate"),
-            "metrics": metrics, "source_id": f"{PROVIDER}:overview:{inst.provider_symbol}:{raw.get('LatestQuarter')}"}
 
 
 def _summarize(series_id: str, data: list[dict]) -> dict | None:
@@ -120,7 +157,8 @@ def macro(db: Session) -> dict:
     """US macro snapshot: latest value and changes for a few headline series."""
     series, missing = [], {}
     for sid, (_, params, _, _) in MACRO_SERIES.items():
-        raw, status = _cached(db, "macro", sid, MACRO_TTL, lambda p, params=params: p.query(params))
+        raw, status, _ = _cached(db, "macro", sid, MACRO_TTL, PROVIDER,
+                                 lambda params=params: _alphavantage(db).query(params))
         summary = _summarize(sid, raw.get("data", [])) if raw else None
         if summary:
             series.append({**summary, "source_id": f"{PROVIDER}:macro:{sid}:{summary['date']}", "status": status})

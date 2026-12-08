@@ -14,8 +14,8 @@ class IndicatorObservation(BaseModel):
 
 class TechnicalExplanation(BaseModel):
     summary: str = Field(max_length=1500)
-    observations: list[IndicatorObservation] = Field(max_length=12)
-    limitations: list[str] = Field(default_factory=list, max_length=6)
+    observations: list[IndicatorObservation] = Field(max_length=6)
+    limitations: list[str] = Field(default_factory=list, max_length=3)
 
 
 class NewsClaim(BaseModel):
@@ -33,7 +33,7 @@ class NewsItemAssessment(BaseModel):
     impact_horizon: Literal["days", "weeks", "months", "unclear"]
     confirmed_fact: bool = Field(description="True if the article reports a confirmed event, false for opinion/speculation")
     priced_in: Literal["likely", "unlikely", "unknown"]
-    claims: list[NewsClaim] = Field(default_factory=list, max_length=5)
+    claims: list[NewsClaim] = Field(default_factory=list, max_length=2)
 
 
 class NewsAnalysis(BaseModel):
@@ -52,9 +52,9 @@ class MetricObservation(BaseModel):
 
 class FundamentalAssessment(BaseModel):
     summary: str = Field(max_length=1500)
-    observations: list[MetricObservation] = Field(max_length=10)
+    observations: list[MetricObservation] = Field(max_length=6)
     valuation_context: str = Field(max_length=800, description="Valuation in context, without peer numbers that were not provided")
-    limitations: list[str] = Field(default_factory=list, max_length=6)
+    limitations: list[str] = Field(default_factory=list, max_length=3)
 
 
 class EvidenceRef(BaseModel):
@@ -68,13 +68,13 @@ class ContextFactor(BaseModel):
     category: Literal["macro", "geopolitical", "sector", "technology", "regulatory"]
     direction: Literal["supportive", "adverse", "mixed", "unclear"]
     mechanism: str = Field(max_length=800, description="How this factor would affect the instrument (transmission mechanism)")
-    evidence: list[EvidenceRef] = Field(min_length=1, max_length=4)
+    evidence: list[EvidenceRef] = Field(min_length=1, max_length=2)
 
 
 class ContextAssessment(BaseModel):
     summary: str = Field(max_length=1500)
-    factors: list[ContextFactor] = Field(max_length=8)
-    limitations: list[str] = Field(default_factory=list, max_length=6)
+    factors: list[ContextFactor] = Field(max_length=5)
+    limitations: list[str] = Field(default_factory=list, max_length=3)
 
 
 class Challenge(BaseModel):
@@ -86,14 +86,14 @@ class Challenge(BaseModel):
 
 class ContrarianReview(BaseModel):
     summary: str = Field(max_length=1200)
-    challenges: list[Challenge] = Field(max_length=6)
-    unsupported_assumptions: list[str] = Field(default_factory=list, max_length=6)
+    challenges: list[Challenge] = Field(max_length=3)
+    unsupported_assumptions: list[str] = Field(default_factory=list, max_length=3)
     possibly_priced_in: list[str] = Field(default_factory=list, max_length=4, description="Finding ids that may already be priced in")
 
 
 class SynthesisNarrative(BaseModel):
     executive_summary: str = Field(max_length=1500)
-    why_bullish: list[str] = Field(max_length=6)
-    why_bearish: list[str] = Field(max_length=6)
-    what_to_monitor: list[str] = Field(max_length=6)
-    limitations: list[str] = Field(default_factory=list, max_length=6)
+    why_bullish: list[str] = Field(max_length=4)
+    why_bearish: list[str] = Field(max_length=4)
+    what_to_monitor: list[str] = Field(max_length=4)
+    limitations: list[str] = Field(default_factory=list, max_length=3)

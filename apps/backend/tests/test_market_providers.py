@@ -119,6 +119,9 @@ def test_alphavantage_fx_crypto_commodity_and_rate_note(transport):
     assert [(b.open, b.close) for b in bars] == [(60.5, 60.5)]
     assert transport["seen"][-1].url.params["interval"] == "daily"
 
+    transport["handler"] = lambda r: httpx.Response(200, json={"Information": "Thank you for using Alpha Vantage! This is a premium endpoint."})
+    with pytest.raises(phttp.ProviderError, match="FX_DAILY is a premium endpoint"):
+        p.get_ohlcv(fx, "1d", date(2025, 11, 1), date(2025, 11, 10))
     transport["handler"] = lambda r: httpx.Response(200, json={"Information": "Our standard API rate limit is 25 requests per day."})
     with pytest.raises(phttp.RateLimited):
         p.get_ohlcv(fx, "1d", date(2025, 11, 1), date(2025, 11, 10))
@@ -172,12 +175,19 @@ def test_admin_key_routing_switch_and_fallback(client, transport, instrument_id,
     assert {b.provider_id for b in _bars(db, iid)} == {"mock"}
 
     # Admin sets a key: write-only, encrypted, never echoed.
-    assert client.patch("/api/v1/admin/data-providers/massive", json={"api_key": SECRET}).status_code == 401
+    assert client.patch("/api/v1/admin/data-providers/massive", json={"api_key": SECRET}).status_code == 403
     r = client.patch("/api/v1/admin/data-providers/massive", json={"api_key": SECRET, "enabled": True}, headers=ADMIN)
     assert r.status_code == 200 and SECRET not in r.text and r.json()["has_api_key"] is True
     assert SECRET not in (db.get(DataProvider, "massive").encrypted_api_key or "")
     assert SECRET not in client.get("/api/v1/admin/data-providers", headers=ADMIN).text
     assert client.get("/api/v1/admin/data-routing", headers=ADMIN).json()["serving"]["MSFT"] == ["massive"]
+
+    # A rate-limited first download keeps the demo series (still labelled demo) instead of leaving no data.
+    transport["handler"] = lambda request: httpx.Response(429)
+    market_data._attempts.clear()
+    assert client.get(f"/api/v1/instruments/{iid}/quote").json()["freshness_status"] == "demo"
+    db.expire_all()
+    assert _bars(db, iid) and {b.provider_id for b in _bars(db, iid)} == {"mock"}
 
     # Switching to a real provider purges synthetic bars and backfills real ones; the quote comes from bars.
     transport["handler"] = _massive_handler

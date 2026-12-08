@@ -6,12 +6,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.api.deps import require
 from app.db.session import get_db
-from app.models import Instrument, ResearchRun
+from app.models import Instrument, ResearchRun, User
 from app.services import news as news_service
 from app.services import research as research_service
 
-router = APIRouter(prefix="/api/v1")
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require("readonly"))])
 
 
 class ResearchRequest(BaseModel):
@@ -48,9 +49,10 @@ def _run(run_id: str, db: Session = Depends(get_db)) -> ResearchRun:
 
 @router.post("/research", status_code=202, response_model=RunOut)
 def start_research(body: ResearchRequest, background: BackgroundTasks, db: Session = Depends(get_db),
-                   idempotency_key: str | None = Header(None, max_length=100)):
+                   idempotency_key: str | None = Header(None, max_length=100), user: User = Depends(require("analyst"))):
     try:
-        run, created = research_service.create_run(db, body.instrument_id, body.mode, body.horizons, idempotency_key)
+        run, created = research_service.create_run(db, body.instrument_id, body.mode, body.horizons, idempotency_key,
+                                                    created_by=user.id)
     except research_service.ResearchError as e:
         raise HTTPException(422, str(e)) from e
     if created:
@@ -101,9 +103,10 @@ def get_evidence(run: ResearchRun = Depends(_run), db: Session = Depends(get_db)
 
 
 @router.post("/research/{run_id}/retry", status_code=202, response_model=RunOut)
-def retry_research(background: BackgroundTasks, run: ResearchRun = Depends(_run), db: Session = Depends(get_db)):
+def retry_research(background: BackgroundTasks, run: ResearchRun = Depends(_run), db: Session = Depends(get_db),
+                   user: User = Depends(require("analyst"))):
     try:
-        new = research_service.retry(db, run.id)
+        new = research_service.retry(db, run.id, created_by=user.id)
     except research_service.ResearchError as e:
         raise HTTPException(409, str(e)) from e
     background.add_task(research_service.execute_run, new.id)

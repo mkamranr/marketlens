@@ -77,6 +77,6 @@ def test_forecast_api_generate_and_performance(client, instrument_id):
 
 
 def test_admin_outcome_evaluation_requires_token(client):
-    assert client.post("/api/v1/admin/forecasts/evaluate-outcomes").status_code == 401
+    assert client.post("/api/v1/admin/forecasts/evaluate-outcomes").status_code == 403  # analyst session, no token
     r = client.post("/api/v1/admin/forecasts/evaluate-outcomes", headers={"Authorization": "Bearer test-admin-token"})
     assert r.status_code == 200 and r.json()["evaluated"] >= 0

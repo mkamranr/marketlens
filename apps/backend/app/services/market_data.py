@@ -145,9 +145,13 @@ def ensure_history(db: Session, inst: Instrument, force: bool = False, wait_up_t
     now = datetime.now(timezone.utc)
     today = now.date()
     latest = _latest_bar(db, inst)
+    switch = None  # real and synthetic bars are never mixed in one series
     if latest is not None and registry.is_demo(latest.provider_id) != registry.is_demo(providers[0].provider_id):
-        _purge(db, inst, f"source changed from {latest.provider_id} to {providers[0].provider_id}")
+        switch = f"source changed from {latest.provider_id} to {providers[0].provider_id}"
         latest = None
+        if registry.is_demo(providers[0].provider_id):  # back to demo: generated locally, replace right away
+            _purge(db, inst, switch)
+            switch = None
 
     if registry.is_demo(providers[0].provider_id):  # synthetic data: cheap and deterministic, no gating
         start = EPOCH if latest is None else latest.timestamp.date() + timedelta(days=1)
@@ -166,16 +170,24 @@ def ensure_history(db: Session, inst: Instrument, force: bool = False, wait_up_t
     if not fetch_lock.acquire(blocking=False):
         return 0  # another thread (e.g. the background sync) is already fetching this instrument
     try:
-        return _fetch(db, inst, info, providers, latest, today)
+        return _fetch(db, inst, info, providers, latest, today, switch)
     finally:
         fetch_lock.release()
 
 
-def _fetch(db: Session, inst: Instrument, info: dict, providers: list, latest: MarketBar | None, today: date) -> int:
+def _fetch(db: Session, inst: Instrument, info: dict, providers: list, latest: MarketBar | None, today: date,
+           switch: str | None = None) -> int:
+    """`switch` set: stored bars are demo data, replaced only once the real provider has returned history, so a
+    rate-limited or failed first download never leaves the instrument without data."""
     for p in providers:
         start = p.history_start(today) if latest is None else _session_date(latest.timestamp, inst) + timedelta(days=1)
         try:
-            added = _store(db, inst, p.provider_id, p.get_ohlcv(info, "1d", start, today))
+            raw = p.get_ohlcv(info, "1d", start, today)
+            if switch and not raw:
+                return 0
+            if switch:
+                _purge(db, inst, switch)
+            added = _store(db, inst, p.provider_id, raw)
         except RateLimited as e:
             log.info("provider budget exhausted", extra={"extra_fields": {"instrument": inst.symbol, "detail": str(e)}})
             return 0

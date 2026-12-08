@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.api.deps import require
 from app.core.cache import get_cache
 from app.db.session import get_db
 from app.models import Instrument
@@ -12,7 +13,8 @@ from app.schemas import DataStatusOut, HistoryOut, InstrumentOut, QuoteOut, Snap
 from app.services import instruments as instrument_service
 from app.services import market_data
 
-router = APIRouter(prefix="/api/v1")
+public_router = APIRouter(prefix="/api/v1")  # no sign-in: health checks
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require("readonly"))])
 Timeframe = Literal["1d", "1w", "1mo"]
 AssetClass = Literal["equity", "etf", "index", "crypto", "forex", "commodity"]
 
@@ -24,7 +26,7 @@ def _instrument(instrument_id: str, db: Session = Depends(get_db)) -> Instrument
     return inst
 
 
-@router.get("/health")
+@public_router.get("/health")
 def health(db: Session = Depends(get_db)) -> dict:
     try:
         db.execute(text("SELECT 1"))

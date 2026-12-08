@@ -224,6 +224,8 @@ const METRIC_LABELS: Record<string, [string, "pct" | "num" | "money"]> = {
   profit_margin: ["Profit margin", "pct"], operating_margin: ["Operating margin", "pct"], return_on_equity: ["Return on equity", "pct"],
   revenue_growth_yoy: ["Revenue growth (YoY)", "pct"], earnings_growth_yoy: ["Earnings growth (YoY)", "pct"],
   eps_ttm: ["EPS (TTM)", "num"], revenue_ttm: ["Revenue (TTM)", "money"], dividend_yield: ["Dividend yield", "pct"],
+  revenue_fy: ["Revenue (fiscal year)", "money"], net_income_fy: ["Net income (fiscal year)", "money"],
+  eps_fy: ["Diluted EPS (fiscal year)", "num"],
   payout_ratio: ["Payout ratio", "pct"], beta: ["Beta", "num"],
 };
 
@@ -264,7 +266,9 @@ export function Fundamentals({ f }: { f: NonNullable<Report["fundamentals"]> }) 
         </dl>
       </details>
       <p className="text-[11px] text-ink-400">
-        Alpha Vantage company overview · latest quarter {d.latest_quarter ?? "n/a"} · fetched {formatUtc(d.fetched_at)}
+        {d.url ? <a href={d.url} target="_blank" rel="noopener noreferrer" className="underline">SEC {d.form ?? "10-K"}</a> : `SEC ${d.form ?? "10-K"}`}
+        {" "}fiscal year ended {d.period_end ?? "n/a"} (filed {d.filed ?? "n/a"}) · valuation at the latest close
+        {d.price_used != null && ` ${formatNumber(d.price_used, 2)}`} · fetched {formatUtc(d.fetched_at)}
         {d.status === "stale_cache" && " (older cached copy)"}{f.model && ` · assessed by ${f.provider_id}/${f.model}`}
       </p>
     </div>

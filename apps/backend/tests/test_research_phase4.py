@@ -121,13 +121,44 @@ def test_outlook_withheld_or_unscored_when_evidence_is_weak():
 
 # ---------------------------------------------------------------- reference data
 
-OVERVIEW = {"Symbol": "AAPL", "LatestQuarter": "2026-09-30", "Sector": "TECHNOLOGY", "PERatio": "35.2",
-            "ProfitMargin": "0.24", "QuarterlyRevenueGrowthYOY": "0.061", "DividendYield": "None", "Beta": "1.1"}
+SEC_UA = "MarketLens Tests tests@example.com"
+TICKERS = {"0": {"cik_str": 320193, "ticker": "AAPL", "title": "Apple Inc."}}
+
+
+def _fy(start, end, val, filed, accn):
+    return {"start": start, "end": end, "val": val, "fy": int(end[:4]), "fp": "FY", "form": "10-K", "filed": filed,
+            "accn": accn}
+
+
+FY25, FY26 = ("2024-09-29", "2025-09-27"), ("2025-09-28", "2026-09-26")
+FACTS = {"entityName": "Apple Inc.", "facts": {
+    "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": [
+        {"end": "2026-10-17", "val": 1e9, "filed": "2026-10-30", "form": "10-K"}]}}},
+    "us-gaap": {
+        "Revenues": {"units": {"USD": [_fy("2023-10-01", "2024-09-28", 350e9, "2024-11-01", "A0")]}},  # older tag
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": [
+            _fy(*FY25, 400e9, "2025-10-31", "A1"),
+            _fy(*FY25, 401e9, "2026-10-30", "A2"),  # restated in the later filing: latest filing wins
+            _fy(*FY26, 440e9, "2026-10-30", "A2"),
+            {**_fy("2026-06-28", "2026-09-26", 100e9, "2026-10-30", "A2")}]}},  # a quarter inside the 10-K: ignored
+        "NetIncomeLoss": {"units": {"USD": [_fy(*FY25, 100e9, "2025-10-31", "A1"), _fy(*FY26, 110e9, "2026-10-30", "A2")]}},
+        "OperatingIncomeLoss": {"units": {"USD": [_fy(*FY26, 132e9, "2026-10-30", "A2")]}},
+        "EarningsPerShareDiluted": {"units": {"USD/shares": [_fy(*FY26, 7.0, "2026-10-30", "A2")]}},
+        "StockholdersEquity": {"units": {"USD": [{"end": "2026-09-26", "val": 55e9, "filed": "2026-10-30", "form": "10-K"}]}},
+    }}}
+
+
+def _sec_handler(r):
+    if r.url.path.endswith("company_tickers.json"):
+        return httpx.Response(200, json=TICKERS)
+    if "companyfacts/CIK0000320193" in r.url.path:
+        return httpx.Response(200, json=FACTS)
+    return httpx.Response(404)
 
 
 @pytest.fixture
 def av(client, db, monkeypatch):
-    """Alpha Vantage served by MockTransport; reference snapshots cleared before and after."""
+    """Alpha Vantage and SEC served by MockTransport; reference snapshots cleared before and after."""
     state = {"handler": lambda r: httpx.Response(500), "seen": []}
 
     def handle(request):
@@ -135,33 +166,48 @@ def av(client, db, monkeypatch):
         return state["handler"](request)
 
     monkeypatch.setattr(phttp, "client_factory", lambda **kw: httpx.Client(transport=httpx.MockTransport(handle), **kw))
-    monkeypatch.setattr(reference_data.registry, "build",
-                        lambda db, pid: AlphaVantageProvider("alphavantage", {"limits": {}}, "sk-test-key"))
+    monkeypatch.setattr(reference_data, "_alphavantage",
+                        lambda db: AlphaVantageProvider("alphavantage", {"limits": {}}, "sk-test-key"))
     db.execute(delete(ReferenceSnapshot))
     db.commit()
+    reference_data.set_sec_user_agent(db, SEC_UA)
     yield state
     db.execute(delete(ReferenceSnapshot))
     db.commit()
+    reference_data.set_sec_user_agent(db, None)
 
 
 def _inst(db, symbol):
     return db.scalar(select(Instrument).where(Instrument.symbol == symbol))
 
 
-def test_fundamentals_fetch_cache_and_stale_fallback(av, db):
-    av["handler"] = lambda r: httpx.Response(200, json=OVERVIEW)
-    f = reference_data.fundamentals(db, _inst(db, "AAPL"))
-    assert f["available"] and f["status"] == "fresh" and av["seen"][-1].url.params["function"] == "OVERVIEW"
-    assert f["metrics"] == {"pe_ratio": 35.2, "profit_margin": 0.24, "revenue_growth_yoy": 0.061, "beta": 1.1}
-    assert f["source_id"] == "alphavantage:overview:AAPL:2026-09-30"
-    assert reference_data.fundamentals(db, _inst(db, "AAPL"))["status"] == "cached" and len(av["seen"]) == 1
+def test_fundamentals_from_sec_filings(av, db):
+    av["handler"] = _sec_handler
+    f = reference_data.fundamentals(db, _inst(db, "AAPL"), price=210.0)
+    assert f["available"] and f["status"] == "fresh" and f["provider"] == "sec_edgar"
+    assert all(r.headers["user-agent"] == SEC_UA for r in av["seen"]) and len(av["seen"]) == 2
+    m = f["metrics"]
+    assert m["revenue_fy"] == 440e9 and m["profit_margin"] == 0.25 and m["operating_margin"] == 0.3
+    assert m["revenue_growth_yoy"] == pytest.approx(440 / 401 - 1, abs=1e-6)
+    assert m["earnings_growth_yoy"] == pytest.approx(0.1) and m["return_on_equity"] == 2.0 and m["eps_fy"] == 7.0
+    assert m["market_cap"] == 210e9 and m["pe_ratio"] == 30.0 and m["price_to_sales"] == pytest.approx(210 / 440, abs=1e-6)
+    assert f["period_end"] == "2026-09-26" and f["source_id"] == "sec:320193:A2"
 
-    row = db.scalar(select(ReferenceSnapshot).where(ReferenceSnapshot.key == "AAPL"))
+    # Cached for a week; valuation follows the price given at read time.
+    again = reference_data.fundamentals(db, _inst(db, "AAPL"), price=105.0)
+    assert again["status"] == "cached" and again["metrics"]["pe_ratio"] == 15.0 and len(av["seen"]) == 2
+
+    # Stale cache is used when SEC refuses; unknown tickers and a missing contact are reported, not fetched.
+    row = db.scalar(select(ReferenceSnapshot).where(ReferenceSnapshot.kind == "sec_facts", ReferenceSnapshot.key == "AAPL"))
     row.fetched_at = datetime.now(timezone.utc) - timedelta(days=30)
     db.commit()
-    av["handler"] = lambda r: httpx.Response(200, json={"Information": "rate limit reached"})
-    stale = reference_data.fundamentals(db, _inst(db, "AAPL"))
-    assert stale["available"] and stale["status"] == "stale_cache"
+    av["handler"] = lambda r: httpx.Response(403)
+    assert reference_data.fundamentals(db, _inst(db, "AAPL"))["status"] == "stale_cache"
+    assert "not an SEC registrant" in reference_data.fundamentals(db, _inst(db, "MSFT"))["reason"]
+    reference_data.set_sec_user_agent(db, None)
+    assert "SEC EDGAR contact" in reference_data.fundamentals(db, _inst(db, "AAPL"))["reason"]
+    with pytest.raises(ValueError):
+        reference_data.set_sec_user_agent(db, "no contact")
     assert reference_data.fundamentals(db, _inst(db, "BTC-USD")) == {
         "available": False, "reason": "company fundamentals do not apply to crypto instruments"}
 
@@ -192,17 +238,20 @@ def _snapshot(db, kind, key, payload):
 
 
 def test_fundamental_agent_checks_values(av, db):
-    _snapshot(db, "overview", "AAPL", OVERVIEW)
+    from app.services import market_data
+
+    av["handler"] = _sec_handler
+    market_data.ensure_history(db, _inst(db, "AAPL"))  # the research graph loads prices before this step
     out = fundamental_agent.run(db, FakeGateway(FundamentalAssessment(
         summary="Margins are strong.", valuation_context="High multiple.", observations=[
-            {"metric": "profit_margin", "value": 0.24, "assessment": "supportive", "interpretation": "Wide margins."},
-            {"metric": "pe_ratio", "value": 20, "assessment": "neutral", "interpretation": "Wrong value."},
+            {"metric": "profit_margin", "value": 0.25, "assessment": "supportive", "interpretation": "Wide margins."},
+            {"metric": "revenue_fy", "value": 1, "assessment": "neutral", "interpretation": "Wrong value."},
             {"metric": "free_cash_flow", "value": 5, "assessment": "supportive", "interpretation": "Invented."}])),
         _inst(db, "AAPL"))
     a = out.output["assessment"]
     assert [o["metric"] for o in a["observations"]] == ["profit_margin"]
     assert len(a["rejected_observations"]) == 2 and out.warnings
-    assert out.evidence[0]["source_id"] == "alphavantage:overview:AAPL:2026-09-30"
+    assert out.evidence[0]["source_id"] == "sec:320193:A2" and "pe_ratio" in out.output["data"]["metrics"]
     skipped = fundamental_agent.run(db, FakeGateway(error="unused"), _inst(db, "ETH-USD"))
     assert skipped.skipped and "crypto" in skipped.skipped
 
@@ -284,3 +333,11 @@ def test_reports_list(client, instrument_id):
     assert rows[0]["run_id"] == run_id and rows[0]["symbol"] == "SPY" and rows[0]["schema_version"] == 2
     assert rows[0]["outlooks"][0]["label"] == "insufficient_evidence" and rows[0]["freshness_status"] == "demo"
     assert client.get("/api/v1/reports", params={"asset_class": "forex"}).json() == []
+
+
+def test_reference_settings_api(client):
+    assert client.get("/api/v1/admin/reference-data").status_code == 403
+    r = client.patch("/api/v1/admin/reference-data", headers=ADMIN, json={"sec_user_agent": "Acme ops@acme.example"})
+    assert r.status_code == 200 and r.json() == {"sec_user_agent": "Acme ops@acme.example", "sec_user_agent_source": "settings"}
+    assert client.patch("/api/v1/admin/reference-data", headers=ADMIN, json={"sec_user_agent": "nope"}).status_code == 422
+    assert client.patch("/api/v1/admin/reference-data", headers=ADMIN, json={"sec_user_agent": None}).json()["sec_user_agent"] is None

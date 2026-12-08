@@ -3,6 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { formatPct, formatUtc } from "../lib/format";
+import { useAuth } from "./Auth";
 import { forecasts, type Forecast } from "../services/api";
 import { HORIZON_ORDER, IntervalPlot, modelColor, modelLabel, StatusTag } from "./Forecasts";
 import { Card, ErrorState, InfoTip, Loading, Segmented } from "./ui";
@@ -47,6 +48,7 @@ function Primary({ f }: { f: Forecast }) {
 
 export function ForecastCard({ instrumentId }: { instrumentId: string }) {
   const qc = useQueryClient();
+  const { can } = useAuth();
   const [horizon, setHorizon] = useState("5d");
   const list = useQuery({ queryKey: ["forecasts", instrumentId], queryFn: () => forecasts.list(instrumentId) });
   const generate = useMutation({
@@ -64,12 +66,14 @@ export function ForecastCard({ instrumentId }: { instrumentId: string }) {
       <div className="flex flex-wrap items-center gap-2">
         {all.length > 0 && <Segmented label="Horizon" value={horizon} onChange={setHorizon}
           options={HORIZON_ORDER.map((h) => ({ value: h, label: h }))} />}
-        <button className={btn} onClick={() => generate.mutate()} disabled={generate.isPending}>
-          <span className="flex items-center gap-1">
-            <RefreshCw size={12} aria-hidden className={generate.isPending ? "animate-spin" : ""} />
-            {generate.isPending ? "Running models…" : all.length ? "Update" : "Generate forecasts"}
-          </span>
-        </button>
+        {can("analyst") && (
+          <button className={btn} onClick={() => generate.mutate()} disabled={generate.isPending}>
+            <span className="flex items-center gap-1">
+              <RefreshCw size={12} aria-hidden className={generate.isPending ? "animate-spin" : ""} />
+              {generate.isPending ? "Running models…" : all.length ? "Update" : "Generate forecasts"}
+            </span>
+          </button>
+        )}
       </div>}>
       {list.isLoading ? <Loading /> : list.error ? <ErrorState error={list.error} /> : generate.error ? <ErrorState error={generate.error} /> :
         all.length === 0 ? (

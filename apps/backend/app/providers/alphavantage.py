@@ -54,6 +54,8 @@ class AlphaVantageProvider(HttpProvider):
             text = str(note)
             if "rate limit" in text.lower() or "requests per day" in text.lower():
                 raise RateLimited(f"alphavantage: {text[:200]}")
+            if "premium endpoint" in text.lower():
+                raise ProviderError(f"alphavantage: {params.get('function')} is a premium endpoint (not in your plan)")
             raise ProviderError(f"alphavantage: {text[:200]}")
         return body
 

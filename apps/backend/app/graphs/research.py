@@ -404,12 +404,8 @@ def risk_assessment(db: Session, state: ResearchState) -> AgentOutcome:
     provisional = _outlooks(state, risk, validation_passed=True, challenges=0)
     monitor = ["New daily bars: forecasts and the outlook are recomputed on the next run."]
     fund = _out(state, "fundamental_analysis").get("data") or {}
-    today = _now().date().isoformat()
-    for key, label in (("ex_dividend_date", "Ex-dividend date"), ("dividend_date", "Dividend payment date")):
-        if (d := fund.get(key)) and d not in ("None", "-") and d >= today:
-            monitor.append(f"{label}: {d}.")
-    if fund.get("latest_quarter"):
-        monitor.append(f"Next quarterly report (latest reported quarter: {fund['latest_quarter']}).")
+    if fund.get("period_end"):
+        monitor.append(f"Next annual report (latest fiscal year ended {fund['period_end']}, filed {fund.get('filed')}).")
     if any(f["flag"] == "high_volatility_regime" for f in flags):
         monitor.append("Volatility: a return to normal levels would remove the downside-risk penalty.")
     if (_out(state, "macro_analysis").get("macro") or {}).get("available"):
@@ -600,8 +596,9 @@ def build_report(db: Session, state: ResearchState) -> AgentOutcome:
             "and any value it repeats is checked against the calculation.",
             "Historical analogues sample past sessions in the same technical regime without overlap; fewer than "
             f"{analysis.MIN_ANALOGUES} analogues are shown but not scored.",
-            "Fundamentals and US macro series come from Alpha Vantage and are cached; values the LLM repeats are "
-            "checked against the provider data.",
+            "Fundamentals come from the company's latest annual SEC filing (XBRL), with valuation ratios computed "
+            "from the latest close; US macro series come from Alpha Vantage. Both are cached, and values the LLM "
+            "repeats are checked against the source data.",
             "News is collected only from allow-listed sources, de-duplicated by canonical URL, and linked to "
             "instruments by whole-word symbol/alias matches. Claims must quote the article text verbatim; macro and "
             "sector factors must cite a data series or quote an article.",
