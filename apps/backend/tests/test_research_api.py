@@ -18,7 +18,7 @@ def test_research_run_end_to_end(client, instrument_id):
     assert client.get(f"/api/v1/research/{run_id}").json()["status"] == "completed"
 
     progress = client.get(f"/api/v1/research/{run_id}/progress").json()
-    assert [s["status"] for s in progress["steps"]] == ["completed"] * 7
+    assert [s["status"] for s in progress["steps"]] == ["completed"] * 8
     tech = next(s for s in progress["steps"] if s["name"] == "technical_analysis")
     assert tech["provider_id"] == "mock" and tech["duration_s"] is not None
 
@@ -27,7 +27,11 @@ def test_research_run_end_to_end(client, instrument_id):
     assert report["technical"]["calculated"]["indicators"]["rsi14"] is not None
     assert report["news"]["analysis"]["items"]
     assert any("mock LLM" in w for w in report["warnings"])
-    assert any("Phase 3" in m for m in report["missing_data"])
+    fc = report["forecasts"]
+    assert fc["status"] == "completed"
+    assert {f["horizon"] for f in fc["forecasts"] if f["is_primary"]} == {"5d", "30d"}
+    assert all(0 <= f["probability_positive"] <= 1 for f in fc["forecasts"])
+    assert any(c["check"] == "Forecasts match requested horizons" and c["ok"] for c in report["validation"]["checks"])
     assert "not investment advice" in report["disclaimer"]
 
     evidence = client.get(f"/api/v1/research/{run_id}/evidence").json()

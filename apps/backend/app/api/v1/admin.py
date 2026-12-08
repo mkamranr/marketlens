@@ -4,17 +4,18 @@ import hmac
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.cache import get_cache
 from app.core.config import get_settings
-from app.db.session import get_db
+from app.db.session import get_db, get_session_factory
 from app.llm.secrets import SecretStoreUnavailable
 from app.models import AgentRun, AuditLog, LLMModel, LLMProvider
-from app.services import llm_config
+from app.quantitative.horizons import HORIZONS
+from app.services import forecasting, llm_config
 from app.services import news as news_service
 
 ACTOR = "admin-token"
@@ -150,6 +151,35 @@ def news_sync(db: Session = Depends(get_db), actor: str = Depends(require_admin)
     llm_config.audit(db, actor, "sync", "news", None, {s: r.get("status") for s, r in result.items()})
     db.commit()
     return result
+
+
+class BacktestRequest(BaseModel):
+    horizons: list[str] = Field(default_factory=lambda: list(HORIZONS), min_length=1, max_length=6)
+    force: bool = False
+
+
+def _backtest_job(horizons: list[str], force: bool) -> None:
+    with get_session_factory()() as db:
+        forecasting.backtest_all(db, horizons, force)
+
+
+@router.post("/forecasts/backtest", status_code=202)
+def forecasts_backtest(body: BacktestRequest, tasks: BackgroundTasks, db: Session = Depends(get_db),
+                       actor: str = Depends(require_admin)):
+    if bad := [h for h in body.horizons if h not in HORIZONS]:
+        raise HTTPException(422, f"unsupported horizons {bad}; allowed: {list(HORIZONS)}")
+    llm_config.audit(db, actor, "backtest", "forecasts", None, body.model_dump())
+    db.commit()
+    tasks.add_task(_backtest_job, body.horizons, body.force)
+    return {"status": "queued", "horizons": body.horizons}
+
+
+@router.post("/forecasts/evaluate-outcomes")
+def forecasts_evaluate_outcomes(db: Session = Depends(get_db), actor: str = Depends(require_admin)):
+    n = forecasting.evaluate_outcomes(db)
+    llm_config.audit(db, actor, "evaluate", "forecast_outcomes", None, {"evaluated": n})
+    db.commit()
+    return {"evaluated": n}
 
 
 @router.get("/system/health")

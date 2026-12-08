@@ -1,7 +1,7 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import JSON, Boolean, Float, ForeignKey, Index, String
+from sqlalchemy import JSON, Boolean, Date, Float, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.session import Base
@@ -219,3 +219,78 @@ class EvidenceItem(Base):
     confidence: Mapped[str | None] = mapped_column(String(16))
     supporting_excerpt: Mapped[str | None] = mapped_column(String(2000))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+# ---------------------------------------------------------------- Phase 3: forecasting
+
+class ForecastModel(Base):
+    """Registry of forecast model versions (synced from code at startup/seed)."""
+
+    __tablename__ = "forecast_models"
+
+    id: Mapped[str] = mapped_column(String(100), primary_key=True)  # "<name>@<version>"
+    name: Mapped[str] = mapped_column(String(64))
+    version: Mapped[str] = mapped_column(String(16))
+    description: Mapped[str] = mapped_column(String(1000))
+    is_baseline: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ModelEvaluation(Base):
+    """Walk-forward (out-of-sample) evaluation of one model on one instrument and horizon."""
+
+    __tablename__ = "model_evaluations"
+    __table_args__ = (Index("ix_model_eval_lookup", "instrument_id", "horizon", "model_id", "evaluated_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    model_id: Mapped[str] = mapped_column(ForeignKey("forecast_models.id"))
+    instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
+    asset_class: Mapped[str] = mapped_column(String(16))
+    horizon: Mapped[str] = mapped_column(String(8))
+    evaluated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    data_cutoff: Mapped[datetime] = mapped_column(UTCDateTime)  # last bar available to the evaluation
+    method: Mapped[dict] = mapped_column(JSON, default=dict)  # step, start, purge rule
+    scores: Mapped[dict] = mapped_column(JSON, default=dict)  # additive sums (poolable)
+    status: Mapped[str] = mapped_column(String(24))  # baseline | validated | no_skill | miscalibrated | insufficient_data
+    status_reason: Mapped[str] = mapped_column(String(300))
+
+
+class Forecast(Base):
+    __tablename__ = "forecasts"
+    __table_args__ = (Index("ix_forecasts_instrument_horizon", "instrument_id", "horizon", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    research_run_id: Mapped[str | None] = mapped_column(ForeignKey("research_runs.id", ondelete="SET NULL"), index=True)
+    instrument_id: Mapped[str] = mapped_column(ForeignKey("instruments.id", ondelete="CASCADE"))
+    horizon: Mapped[str] = mapped_column(String(8))
+    as_of: Mapped[datetime] = mapped_column(UTCDateTime)  # timestamp of the last bar used (input cutoff)
+    target_date: Mapped[date] = mapped_column(Date)
+    expected_return: Mapped[float] = mapped_column(Float)  # simple return
+    probability_positive: Mapped[float] = mapped_column(Float)
+    lower_interval: Mapped[float] = mapped_column(Float)  # 10th percentile simple return (80% interval)
+    upper_interval: Mapped[float] = mapped_column(Float)  # 90th percentile
+    median_return: Mapped[float] = mapped_column(Float)
+    expected_volatility: Mapped[float] = mapped_column(Float)  # annualized
+    model_id: Mapped[str] = mapped_column(ForeignKey("forecast_models.id"))
+    model_version: Mapped[str] = mapped_column(String(16))
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
+    training_cutoff: Mapped[datetime | None] = mapped_column(UTCDateTime)  # last bar whose outcome was in training
+    calibration_status: Mapped[str] = mapped_column(String(24))
+    evaluation_id: Mapped[str | None] = mapped_column(ForeignKey("model_evaluations.id", ondelete="SET NULL"))
+    data_provider: Mapped[str] = mapped_column(String(64))
+    inputs_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ForecastOutcome(Base):
+    __tablename__ = "forecast_outcomes"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    forecast_id: Mapped[str] = mapped_column(ForeignKey("forecasts.id", ondelete="CASCADE"), unique=True)
+    evaluation_timestamp: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    outcome_bar_time: Mapped[datetime] = mapped_column(UTCDateTime)
+    realized_return: Mapped[float] = mapped_column(Float)  # simple return
+    forecast_error: Mapped[float] = mapped_column(Float)  # expected - realized
+    direction_correct: Mapped[bool | None] = mapped_column(Boolean)  # None when the forecast had no direction
+    inside_interval: Mapped[bool] = mapped_column(Boolean)
+    evaluation_status: Mapped[str] = mapped_column(String(16))  # evaluated
