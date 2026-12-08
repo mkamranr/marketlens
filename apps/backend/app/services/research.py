@@ -3,13 +3,14 @@
 import logging
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.db.session import get_session_factory
 from app.graphs.checkpoint import open_checkpointer
-from app.graphs.research import GRAPH_VERSION, LABELS, STEPS, build_graph
-from app.models import AgentRun, EvidenceItem, Instrument, NewsArticle, ResearchRun
+from app.graphs.research import EDGES, GRAPH_VERSION, LABELS, STEPS, build_graph
+from app.models import AgentRun, EvidenceItem, Instrument, NewsArticle, ResearchRun, SystemSetting
 from app.services import alerts
 
 log = logging.getLogger(__name__)
@@ -88,6 +89,49 @@ def _notify(run_id: str) -> None:
         log.exception("research notifications failed", extra={"extra_fields": {"run": run_id}})
 
 
+def runs_inline() -> bool:
+    """True when the API executes research itself; False when a separate worker claims queued runs."""
+    return get_settings().research_executor == "inline"
+
+
+def claim_next(db: Session) -> str | None:
+    """Atomically move the oldest queued run to 'running' and return its id (safe with several workers)."""
+    while True:
+        rid = db.scalar(select(ResearchRun.id).where(ResearchRun.status == "queued")
+                        .order_by(ResearchRun.started_at).limit(1))
+        if rid is None:
+            return None
+        claimed = db.execute(update(ResearchRun).where(ResearchRun.id == rid, ResearchRun.status == "queued")
+                             .values(status="running")).rowcount
+        db.commit()
+        if claimed == 1:
+            return rid
+
+
+WORKER_HEARTBEAT_KEY = "worker.heartbeat"
+WORKER_STALE_S = 60
+
+
+def worker_status(db: Session) -> dict:
+    """Executor mode, queue length and (worker mode) whether a worker has reported in recently."""
+    queued = db.scalar(select(func.count()).select_from(ResearchRun).where(ResearchRun.status == "queued"))
+    out = {"executor": get_settings().research_executor, "queued_runs": queued}
+    if not runs_inline():
+        row = db.get(SystemSetting, WORKER_HEARTBEAT_KEY)
+        beat = (row.value_json if row else None) or {}
+        at = datetime.fromisoformat(beat["at"]) if beat.get("at") else None
+        out.update(heartbeat_at=at, active_runs=beat.get("active_runs"),
+                   alive=bool(at and (datetime.now(timezone.utc) - at).total_seconds() < WORKER_STALE_S))
+    return out
+
+
+def requeue_interrupted(db: Session) -> int:
+    """Runs left 'running' by a stopped worker go back to the queue; they resume from their checkpoints."""
+    n = db.execute(update(ResearchRun).where(ResearchRun.status == "running").values(status="queued")).rowcount
+    db.commit()
+    return n
+
+
 def resume_interrupted() -> list[str]:
     """Re-run any research left queued/running by a restart; completed steps are reused from checkpoints."""
     with get_session_factory()() as db:
@@ -124,7 +168,7 @@ def progress(db: Session, run: ResearchRun) -> dict:
                       "duration_s": duration, "warnings": (r.warnings if r else []) or [],
                       "error": r.error_details if r else None,
                       "provider_id": r.provider_id if r else None, "model": r.model_id if r else None})
-    return {"run_id": run.id, "status": run.status, "steps": steps}
+    return {"run_id": run.id, "status": run.status, "steps": steps, "edges": [list(e) for e in EDGES]}
 
 
 def agents(db: Session, run_id: str) -> list[AgentRun]:

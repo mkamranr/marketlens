@@ -20,6 +20,7 @@ def test_research_run_end_to_end(client, instrument_id):
 
     progress = client.get(f"/api/v1/research/{run_id}/progress").json()
     assert {s["name"]: s["status"] for s in progress["steps"]} == {n: "completed" for n, _, _ in STEPS}
+    assert ["synthesis", "report"] in progress["edges"]
     tech = next(s for s in progress["steps"] if s["name"] == "technical_analysis")
     assert tech["provider_id"] == "mock" and tech["duration_s"] is not None
 
@@ -159,3 +160,17 @@ def test_admin_health_and_news_sync(client):
     assert sync["mock-news"]["status"] == "ok"
     sources = client.get("/api/v1/admin/news/sources", headers=ADMIN).json()
     assert {s["id"] for s in sources} >= {"mock-news", "news-bundles"}
+
+
+def test_workflow_chart_edges_match_graph():
+    """The edges drawn in the UI flowchart are exactly the graph's normal-path edges."""
+    from app.graphs.research import EDGES, PARALLEL_AFTER_MARKET, build_graph
+
+    b = build_graph().builder
+    real = {e for e in b.edges if "__" not in e[0] + e[1]}
+    for sources, target in b.waiting_edges:
+        real |= {(s, target) for s in sources}
+    assert set(b.branches) == {"validate_request", "market_data"}  # conditional: on failure jump to the report
+    real |= {("validate_request", "market_data")} | {("market_data", n) for n in PARALLEL_AFTER_MARKET}
+    assert real == set(EDGES)
+    assert {n for e in EDGES for n in e} == {n for n, _, _ in STEPS}

@@ -71,6 +71,15 @@ QUICK_STEPS = {"validate_request", "market_data", "technical_analysis", "quant_f
 PARALLEL_AFTER_MARKET = ["technical_analysis", "historical_patterns", "quant_forecast", "fundamental_analysis",
                          "correlation", "news_gathering"]
 PARALLEL_AFTER_NEWS = ["news_analysis", "macro_analysis", "sector_analysis"]
+# Normal-path edges of the graph below (conditional fallbacks to "report" omitted); drawn as the workflow chart.
+EDGES: list[tuple[str, str]] = (
+    [("validate_request", "market_data")]
+    + [("market_data", n) for n in PARALLEL_AFTER_MARKET]
+    + [("news_gathering", n) for n in PARALLEL_AFTER_NEWS]
+    + [(n, "risk_assessment") for n in PARALLEL_AFTER_MARKET + PARALLEL_AFTER_NEWS if n != "news_gathering"]
+    + [("risk_assessment", "contrarian_review"), ("contrarian_review", "validation"), ("validation", "synthesis"),
+       ("synthesis", "report")]
+)
 BENCHMARKS = {"equity": ["SPY", "QQQ"], "etf": ["SPY", "QQQ"], "index": ["SPY"], "crypto": ["BTC-USD", "SPY"],
               "forex": ["SPY", "XAUUSD"], "commodity": ["SPY", "EURUSD"]}
 DISCLAIMER = ("Research and decision-support information only, not investment advice. Analysis can be wrong; "

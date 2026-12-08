@@ -55,7 +55,7 @@ def start_research(body: ResearchRequest, background: BackgroundTasks, db: Sessi
                                                     created_by=user.id)
     except research_service.ResearchError as e:
         raise HTTPException(422, str(e)) from e
-    if created:
+    if created and research_service.runs_inline():
         background.add_task(research_service.execute_run, run.id)
     return JSONResponse(status_code=202 if created else 200,
                         content=_out(run, db.get(Instrument, run.instrument_id)).model_dump(mode="json"))
@@ -109,7 +109,8 @@ def retry_research(background: BackgroundTasks, run: ResearchRun = Depends(_run)
         new = research_service.retry(db, run.id, created_by=user.id)
     except research_service.ResearchError as e:
         raise HTTPException(409, str(e)) from e
-    background.add_task(research_service.execute_run, new.id)
+    if research_service.runs_inline():
+        background.add_task(research_service.execute_run, new.id)
     return _out(new, db.get(Instrument, new.instrument_id))
 
 

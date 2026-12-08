@@ -159,6 +159,8 @@ export interface Progress {
     provider_id: string | null;
     model: string | null;
   }[];
+  /** Graph edges [from, to] for the workflow chart. */
+  edges: [string, string][];
 }
 
 export interface IndicatorObservation {

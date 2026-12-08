@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -27,6 +28,11 @@ class Settings(BaseSettings):
     session_days: int = 7
     cookie_secure: bool = False  # set true when served over HTTPS
     scheduler_enabled: bool = True  # in-process background jobs (market/news sync, alerts, ...)
+    # Where research runs execute: "inline" (API background threads) or "worker" (python -m app.worker).
+    research_executor: Literal["inline", "worker"] = "inline"
+    worker_concurrency: int = 2  # research runs a worker executes at the same time
+    # Bearer token for Prometheus scraping of /metrics; the endpoint is disabled while unset.
+    metrics_token: str | None = None
 
 
 @lru_cache

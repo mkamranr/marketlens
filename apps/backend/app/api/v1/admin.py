@@ -18,6 +18,7 @@ from app.models import ROLES, AgentRun, AuditLog, LLMModel, LLMProvider, User
 from app.quantitative.horizons import HORIZONS
 from app.services import auth, data_providers, forecasting, llm_config, market_data, reference_data, scheduler, usage
 from app.services import news as news_service
+from app.services import research as research_service
 
 ACTOR = "admin-token"
 
@@ -383,6 +384,7 @@ def system_health(db: Session = Depends(get_db)):
         "cache": {"backend": get_cache().backend, "ok": get_cache().ping()},
         "llm_providers": [{"id": p.id, "type": p.provider_type, "enabled": p.enabled} for p in providers],
         "news_sources": news_service.sources_status(db),
+        "research_executor": research_service.worker_status(db),
         "recent_agent_failures": [{"research_run_id": a.research_run_id, "agent": a.agent_name,
                                    "error": a.error_details, "at": a.completed_at} for a in failures],
     }

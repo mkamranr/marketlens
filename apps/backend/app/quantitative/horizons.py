@@ -9,6 +9,8 @@ from datetime import date, timedelta
 
 import numpy as np
 
+from app.quantitative import calendars
+
 
 @dataclass(frozen=True)
 class Horizon:
@@ -51,13 +53,13 @@ def target_indices(dates: np.ndarray, h: Horizon) -> np.ndarray:
     return out
 
 
-def target_date(as_of: date, h: Horizon, asset_class: str) -> date:
-    """Calendar date on which the horizon ends (weekends skipped for non-crypto trading horizons)."""
+def target_date(as_of: date, h: Horizon, asset_class: str, exchange: str | None = None) -> date:
+    """Calendar date on which the horizon ends (trading horizons skip weekends and exchange holidays)."""
     if h.kind == "calendar" or asset_class == "crypto":
         return as_of + timedelta(days=h.n)
     d, left = as_of, h.n
     while left:
         d += timedelta(days=1)
-        if d.weekday() < 5:
+        if calendars.is_trading_day(d, exchange, asset_class):
             left -= 1
     return d

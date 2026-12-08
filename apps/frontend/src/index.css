@@ -30,3 +30,14 @@ body {
   outline: 2px solid var(--color-accent-soft);
   outline-offset: 2px;
 }
+
+/* Research workflow chart */
+@keyframes wf-flow { to { stroke-dashoffset: -20; } }
+@keyframes wf-pulse { 0%, 100% { opacity: 0.9; } 50% { opacity: 0.15; } }
+@keyframes wf-spin { to { transform: rotate(360deg); } }
+.wf-flow { stroke-dasharray: 7 4; animation: wf-flow 0.9s linear infinite; }
+.wf-pulse { animation: wf-pulse 1.6s ease-in-out infinite; }
+.wf-spin { transform-box: fill-box; transform-origin: center; animation: wf-spin 1.2s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .wf-flow, .wf-pulse, .wf-spin { animation: none; }
+}

@@ -17,6 +17,7 @@ from app.providers import registry
 from app.providers.base import ProviderQuote
 from app.providers.http import ProviderError, RateLimited
 from app.providers.mock import EPOCH, UTC_SESSION, _session_close_utc
+from app.quantitative import calendars
 from app.quantitative import indicators as ind
 from app.schemas import (BarOut, DataStatusOut, HistoryOut, InstrumentOut, ProviderStatus, QuoteOut,
                          SnapshotItem, TechnicalPoint, TechnicalsOut)
@@ -43,15 +44,15 @@ def freshness(provider_id: str, latest: datetime | None, now: datetime | None = 
     return "stale" if (now or datetime.now(timezone.utc)) - latest > STALE_AFTER else "ok"
 
 
-def market_status(asset_class: str, tz: str, now: datetime | None = None) -> str:
-    """Session state from a simple calendar. Exchange holidays are not modelled yet."""
+def market_status(asset_class: str, tz: str, now: datetime | None = None, exchange: str | None = None) -> str:
+    """Session state from the exchange calendar (weekends and exchange holidays; early closes not modelled)."""
     now = now or datetime.now(timezone.utc)
     if asset_class == "crypto":
         return "open"
     local = now.astimezone(ZoneInfo(tz))
     if asset_class == "forex":
         return "closed" if local.weekday() == 5 or (local.weekday() == 6 and local.hour < 17) else "open"
-    if local.weekday() >= 5:
+    if not calendars.is_trading_day(local.date(), exchange, asset_class):
         return "closed"
     return "open" if time(9, 30) <= local.time() < time(16, 0) else "closed"
 
@@ -78,12 +79,12 @@ def _session_date(ts: datetime, inst: Instrument) -> date:
 
 
 def last_completed_session(inst: Instrument, now: datetime) -> date:
-    """Most recent session whose close has passed (weekends skipped; exchange holidays not modelled)."""
+    """Most recent session whose close has passed (weekends and exchange holidays skipped)."""
     info = _as_provider_dict(inst)
     d = now.date() + timedelta(days=1)
     while True:
         d -= timedelta(days=1)
-        if inst.asset_class != "crypto" and d.weekday() >= 5:
+        if not calendars.is_trading_day(d, inst.exchange, inst.asset_class):
             continue
         if _session_close_utc(d, info) <= now:
             return d
@@ -289,7 +290,7 @@ def get_quote(db: Session, inst: Instrument, commit: bool = True) -> QuoteOut:
         change_pct=None if prev is None else pq.price / prev - 1,
         currency=pq.currency, market_timestamp=pq.market_timestamp, retrieved_at=now,
         provider_id=provider_id, freshness_status=pq.freshness_status,
-        market_status=market_status(inst.asset_class, inst.timezone, now))
+        market_status=market_status(inst.asset_class, inst.timezone, now, inst.exchange))
     cache.set(key, quote.model_dump(mode="json"), get_settings().quote_cache_seconds)
     return quote
 

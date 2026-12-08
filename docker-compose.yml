@@ -42,7 +42,7 @@ services:
       context: .
       dockerfile: infra/docker/backend.Dockerfile
     restart: unless-stopped
-    environment:
+    environment: &backend-env
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-marketlens}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-marketlens}
       REDIS_URL: redis://:${REDIS_PASSWORD}@redis:6379/0
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -51,7 +51,10 @@ services:
       INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}  # first admin, created only when no user exists
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
-      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}             # enables /metrics for Prometheus
+      # Research runs and scheduled jobs execute in the worker service below, not in the API.
+      RESEARCH_EXECUTOR: worker
+      SCHEDULER_ENABLED: "false"
       MARKETLENS_SECRET_KEY: ${MARKETLENS_SECRET_KEY:-}  # unset = API keys cannot be stored
       NEWS_BUNDLE_DIR: /data/news_bundles
       MARKET_SYNC_INTERVAL_MINUTES: ${MARKET_SYNC_INTERVAL_MINUTES:-30}
@@ -75,6 +78,25 @@ services:
       timeout: 5s
       retries: 5
       start_period: 60s
+
+  worker:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: infra/docker/backend.Dockerfile
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    stop_grace_period: 30s  # interrupted research runs resume from checkpoints at the next start
+    environment:
+      <<: *backend-env
+      SCHEDULER_ENABLED: ${SCHEDULER_ENABLED:-true}
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+    volumes:
+      - ${NEWS_BUNDLE_HOST_DIR:-./data/news_bundles}:/data/news_bundles:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      backend: {condition: service_healthy}  # the backend applies migrations at start
 
   frontend:
     profiles: ["app"]

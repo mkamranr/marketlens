@@ -138,7 +138,7 @@ def generate(db: Session, inst: Instrument, horizons: list[str], research_run_id
             d = Distribution(*(float(v) for v in astuple(d)))  # plain floats for JSON/checkpoint serialization
             f = Forecast(
                 research_run_id=research_run_id, instrument_id=inst.id, horizon=key, as_of=as_of,
-                target_date=target_date(as_of.date(), h, inst.asset_class),
+                target_date=target_date(as_of.date(), h, inst.asset_class, inst.exchange),
                 expected_return=math.exp(d.mu + d.sigma ** 2 / 2) - 1,
                 probability_positive=min(1.0, max(0.0, d.p_pos)),
                 lower_interval=math.exp(d.q10) - 1, upper_interval=math.exp(d.q90) - 1, median_return=math.exp(d.q50) - 1,

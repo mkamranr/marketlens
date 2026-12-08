@@ -6,6 +6,7 @@ import { useAuth } from "../components/Auth";
 import { AllFindings, Analogues, BullBear, ContextFactors, Contrarian, Correlation, Fundamentals, MacroTable, OutlookPanel, Risk, Zones } from "../components/ReportSections";
 import { RunStatusBadge, stanceTone, StepIcon, Tag } from "../components/research";
 import { Card, ErrorState, FreshnessBadge, InfoTip, Loading } from "../components/ui";
+import { WorkflowChart } from "../components/Workflow";
 import { formatNumber, formatPct, formatPrice, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
 import { research, type Progress, type Report } from "../services/api";
 
@@ -291,8 +292,9 @@ export function ResearchRun() {
             className="rounded-lg border border-ink-600 px-3 py-1.5 text-sm hover:bg-ink-800">Retry run</button>
         )}
       </div>
+      <Card title="Agent workflow"><WorkflowChart progress={progress.data!} /></Card>
       <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
-        <Card title="Progress"><Timeline progress={progress.data!} /></Card>
+        <Card title="Steps"><Timeline progress={progress.data!} /></Card>
         <div>
           {!done ? <Card><Loading label="Research in progress…" /></Card> :
             report.isLoading ? <Loading /> : report.error ? <ErrorState error={report.error} /> : <ReportView report={r!} />}

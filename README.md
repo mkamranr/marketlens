@@ -70,6 +70,20 @@ Phase 5:
 - **Usage & cost**: LLM tokens per model with cost from admin-entered prices, research runs per user, provider calls.
 - **Research history** on the instrument page, marking horizons whose outlook changed since the previous report.
 
+Phase 6 (production hardening):
+- **Live agent workflow chart** on each research run: steps as a left-to-right flowchart (parallel agents stacked),
+  showing which step is running, done, waiting, failed or skipped, with timings and the model used.
+- **Research worker** (`python -m app.worker`, `RESEARCH_EXECUTOR=worker`): research and scheduled jobs run outside
+  the API; runs are claimed atomically and resume from checkpoints after a restart. Compose runs it as `worker`.
+- **Exchange holiday calendars** (NYSE calendar for US listings and futures) for market status, data top-ups and
+  forecast target dates.
+- **Monitoring**: Prometheus `/metrics` (HTTP traffic, research runs and queue, worker liveness, job results),
+  enabled with `METRICS_TOKEN`; worker status in Settings → System & audit.
+- **Security**: security headers (API and nginx CSP), cross-site write requests refused, dependency audit clean
+  (FastAPI/Starlette and Vitest upgraded).
+- **Backup/restore** scripts (`infra/scripts/backup.sh`, `restore.sh`; SQLite: `app.scripts.backup_sqlite`) and an
+  operations **runbook** (`docs/RUNBOOK.md`): deployment, upgrades, monitoring, provider failures, recovery.
+
 ## Repository layout
 
 ```
@@ -182,6 +196,11 @@ or via **Settings → News sources → Sync now**; each bundle is processed once
 UTC (`config/news.yaml`). Only a 1,500-character excerpt of each article is stored. Disable the `mock-news` demo source
 in `config/news.yaml` for production.
 
+## Operations
+
+See [docs/RUNBOOK.md](docs/RUNBOOK.md): deployment, upgrades, monitoring and alerts, backup/restore, provider
+failures, worker and scheduler, security operations and an incident checklist.
+
 ## Tests
 
 ```bash
@@ -194,6 +213,7 @@ cd apps/frontend && npm test && npm run typecheck && npm run build
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/api/v1/health` | DB + cache status (the only endpoint without sign-in) |
+| GET | `/metrics` | Prometheus metrics; `Authorization: Bearer $METRICS_TOKEN` (disabled while unset) |
 | POST | `/api/v1/auth/login`, `/logout`, `/refresh`, `/password`; GET `/auth/me` | session cookie `ml_session` |
 | * | `/api/v1/watchlists[/{id}[/items[/{instrument_id}]]]` | own watchlists (standard+) |
 | * | `/api/v1/alerts[/{id}]`; GET `/notifications`, POST `/notifications/{id}/read`, `/notifications/read-all` | own alerts and notifications |
@@ -218,10 +238,9 @@ cd apps/frontend && npm test && npm run typecheck && npm run build
 ## Known limitations
 
 - Real providers are end-of-day only. The adapters follow the vendors' docs and are tested against simulated
-  responses, not yet against live accounts. Exchange holidays are not modelled (a holiday costs one extra call).
+  responses, not yet against live accounts.
 - Daily bars only (weekly/monthly are resampled); no intraday data or VWAP.
-- Market calendar models weekends but not exchange holidays.
+- Exchange calendars cover US venues (NYSE holidays); early closes are not modelled; other exchanges use weekends only.
 - Notifications are in-app only (no email/webhook). Set `COOKIE_SECURE=true` when serving over HTTPS.
-- Research runs execute in the API process (background tasks), not a separate worker; one API worker is assumed.
-- No outlook label, forecasts, fundamentals, macro, risk or contrarian agents yet (Phases 3–4).
+- Local development runs research inside the API (`RESEARCH_EXECUTOR=inline`); the Compose stack uses the worker.
 - Docker Compose files have not been run on this development PC (no Docker); verify on the server.
