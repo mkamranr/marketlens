@@ -1,6 +1,6 @@
 import { ArrowDownRight, ArrowRight, ArrowUpRight, CircleHelp, ExternalLink } from "lucide-react";
 import { useState } from "react";
-import { formatCompact, formatMoney, formatNumber, formatPct, formatPrice, formatUtc, TREND_LABELS } from "../lib/format";
+import { formatCompact, formatMoney, formatNumber, formatPct, formatUtc, TREND_LABELS } from "../lib/format";
 import type { ContextAssessment, Finding, OnChainMetric, Outlook, OutlookLabel, Report, ReportForecast } from "../services/api";
 import { StatusTag } from "./Forecasts";
 import { stanceTone, Tag } from "./research";
@@ -475,7 +475,7 @@ export function Zones({ zones, currency }: { zones: NonNullable<Report["zones"]>
           <li key={z.kind} className="rounded-lg bg-ink-900 p-3 text-sm">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="font-medium capitalize">{z.kind.replace(/_/g, " ")}</span>
-              <span className="tabular-nums">{formatPrice(z.low, currency)} – {formatMoney(z.high, currency)}</span>
+              <span className="tabular-nums">{formatMoney(z.low, currency)} – {formatMoney(z.high, currency)}</span>
             </div>
             <p className="mt-1 text-xs text-ink-300">{z.methodology}. Invalidation: {z.invalidation}. Uncertainty: {z.uncertainty}.</p>
             <p className="mt-0.5 text-[11px] text-ink-400">as of {formatUtc(z.as_of)}</p>

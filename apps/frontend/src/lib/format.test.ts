@@ -17,7 +17,13 @@ describe("format", () => {
   });
 
   it("labels non-USD prices with their currency", () => {
-    expect(formatMoney(3820.5, "GBX")).toBe("3,820.50 GBX");
+    expect(formatMoney(3820.5, "GBX")).toBe("3,820.50p");
+    expect(formatMoney(193.22, "EUR")).toBe("€193.22");
+    expect(formatMoney(599.13, "HKD")).toBe("HK$599.13");
+    expect(formatMoney(19.37, "AED")).toBe("AED 19.37");
+    expect(formatMoney(-2.5, "JPY")).toBe("-¥2.50");
+    expect(formatMoney(5, "CHF")).toBe("5.00 CHF");
+    expect(formatMoney(1941.62, "PTS")).toBe("1,941.62");
     expect(formatMoney(210, "USD")).toBe("$210.00");
     expect(formatMoney(null, "EUR")).toBe("—");
   });

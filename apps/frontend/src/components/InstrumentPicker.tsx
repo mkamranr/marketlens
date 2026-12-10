@@ -28,6 +28,7 @@ export function InstrumentPicker({ onPick, placeholder = "Add instrument…", la
             <li key={i.id} role="option" aria-selected={false} onMouseDown={() => pick(i)}
               className="cursor-pointer rounded px-2 py-1.5 text-sm hover:bg-ink-700">
               <span className="font-semibold">{i.symbol}</span> <span className="text-ink-300">{i.name}</span>
+              {i.asset_class === "equity" && i.exchange && <span className="text-ink-400"> · {i.exchange}</span>}
             </li>
           ))}
         </ul>

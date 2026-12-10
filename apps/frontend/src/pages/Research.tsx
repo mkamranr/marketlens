@@ -40,7 +40,7 @@ function StartForm() {
           <select required value={instrumentId} onChange={(e) => setInstrumentId(e.target.value)}
             className="w-full rounded-lg border border-ink-700 bg-ink-900 px-3 py-2">
             <option value="">Select…</option>
-            {instruments.data?.map((i) => <option key={i.id} value={i.id}>{i.symbol} — {i.name}</option>)}
+            {instruments.data?.map((i) => <option key={i.id} value={i.id}>{i.symbol} — {i.name}{i.asset_class === "equity" && i.exchange ? ` · ${i.exchange}` : ""}</option>)}
           </select>
         </label>
         <label className="text-sm">

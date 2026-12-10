@@ -270,7 +270,10 @@ def backtest_all(db: Session, horizons: list[str] | None = None, force: bool = F
     """Evaluate every active instrument; returns the number of instrument/horizon pairs evaluated."""
     n = 0
     for inst in db.scalars(select(Instrument).where(Instrument.active.is_(True))).all():
-        bars = _bars(db, inst)
+        try:
+            bars = _bars(db, inst)
+        except ValueError:
+            continue  # no stored history yet (e.g. first download rate-limited); evaluated on a later run
         for key in horizons or list(HORIZONS):
             evaluate(db, inst, key, bars, force=force)
             n += 1

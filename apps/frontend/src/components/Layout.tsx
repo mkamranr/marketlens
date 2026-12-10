@@ -109,7 +109,7 @@ function SearchBox() {
               onMouseDown={() => choose(i)} onMouseEnter={() => setActive(idx)}
               className={`flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-sm ${idx === active ? "bg-ink-700" : ""}`}>
               <span><span className="font-semibold">{i.symbol}</span> <span className="text-ink-300">{i.name}</span></span>
-              <span className="text-[11px] uppercase text-ink-400">{i.asset_class}</span>
+              <span className="text-[11px] uppercase text-ink-400">{i.asset_class === "equity" && i.exchange ? `${i.exchange} · ` : ""}{i.asset_class}</span>
             </li>
           ))}
         </ul>

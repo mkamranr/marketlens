@@ -9,10 +9,15 @@ export function formatPrice(value: number | null | undefined, currency = "USD"):
   }).format(value);
 }
 
-/** Price with its unit when that isn't USD: "3,820.50 GBX" (pence), "2,850.00 JPY", "$210.00". */
+const CURRENCY_PREFIX: Record<string, string> = { EUR: "€", GBP: "£", JPY: "¥", HKD: "HK$", AED: "AED " };
+
+/** Price with its currency: "$210.00", "€193.22", "HK$599.13", "AED 19.37", "3,820.50p" (pence). */
 export function formatMoney(value: number | null | undefined, unit = "USD"): string {
   const s = formatPrice(value, unit);
-  return unit === "USD" || s === "—" ? s : s + " " + unit;
+  if (unit === "USD" || unit === "PTS" || s === "—") return s;
+  if (unit === "GBX") return s + "p";
+  const prefix = CURRENCY_PREFIX[unit];
+  return prefix ? (s.startsWith("-") ? "-" + prefix + s.slice(1) : prefix + s) : s + " " + unit;
 }
 
 /** Currency to format a price in: index levels are points, not money. */

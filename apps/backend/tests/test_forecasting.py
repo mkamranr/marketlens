@@ -109,3 +109,16 @@ def test_admin_outcome_evaluation_requires_token(client):
     assert client.post("/api/v1/admin/forecasts/evaluate-outcomes").status_code == 403  # analyst session, no token
     r = client.post("/api/v1/admin/forecasts/evaluate-outcomes", headers={"Authorization": "Bearer test-admin-token"})
     assert r.status_code == 200 and r.json()["evaluated"] >= 0
+
+
+def test_backtest_all_skips_instruments_without_history(client, db, monkeypatch):
+    """One instrument with no stored bars (e.g. a rate-limited first download) must not abort the run."""
+    from app.services import forecasting, market_data
+
+    real = market_data._daily_frame
+    monkeypatch.setattr(market_data, "_daily_frame",
+                        lambda db, inst, *a, **k: pd.DataFrame() if inst.symbol == "MC" else real(db, inst, *a, **k))
+    seen = []
+    monkeypatch.setattr(forecasting, "evaluate", lambda db, inst, key, bars, force=False: seen.append(inst.symbol))
+    n = forecasting.backtest_all(db, ["5d"])
+    assert "MC" not in seen and n == len(seen) > 0
