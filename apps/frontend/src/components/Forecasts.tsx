@@ -10,11 +10,17 @@ export const MODEL_COLORS: Record<string, string> = {
   random_walk: "#3987e5",
   historical_drift: "#d95926",
   ridge_features: "#199e70",
+  ar1: "#c98500",
+  trend_ewma: "#d55181",
+  garch: "#0ca30c",
 };
 export const MODEL_LABELS: Record<string, string> = {
   random_walk: "Random walk (baseline)",
   historical_drift: "Historical drift",
   ridge_features: "Ridge (technical features)",
+  ar1: "AR(1) mean reversion",
+  trend_ewma: "EWMA trend",
+  garch: "GARCH(1,1) volatility",
 };
 const SURFACE = "#10183a";
 

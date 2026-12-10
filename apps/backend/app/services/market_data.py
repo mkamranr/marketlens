@@ -2,7 +2,7 @@
 
 import logging
 import threading
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -28,20 +28,28 @@ log = logging.getLogger(__name__)
 TIMEFRAMES = {"1d": None, "1w": "W", "1mo": "MS"}
 DEMO_PROVIDERS = {registry.DEMO_ID}
 RETRY_AFTER = timedelta(minutes=60)  # min gap between fetch attempts for one instrument on a real provider
-STALE_AFTER = timedelta(days=4)  # daily data older than this (covers long weekends) is stale
+STALE_AFTER = timedelta(days=4)  # daily data older than this, with 2+ missed trading days, is stale
 
 
 def _as_provider_dict(inst: Instrument) -> dict:
     return {"symbol": inst.provider_symbol, "asset_class": inst.asset_class, "timezone": inst.timezone,
-            "currency": inst.currency, "meta": inst.meta or {}}
+            "currency": inst.currency, "exchange": inst.exchange, "meta": inst.meta or {}}
 
 
-def freshness(provider_id: str, latest: datetime | None, now: datetime | None = None) -> str:
+def freshness(provider_id: str, latest: datetime | None, now: datetime | None = None,
+              inst: Instrument | None = None) -> str:
+    """demo | unavailable | stale | ok. With the instrument, exchange holidays (Eid, Golden Week) don't count."""
     if provider_id in DEMO_PROVIDERS:
         return "demo"
     if latest is None:
         return "unavailable"
-    return "stale" if (now or datetime.now(timezone.utc)) - latest > STALE_AFTER else "ok"
+    now = now or datetime.now(timezone.utc)
+    if now - latest <= STALE_AFTER:
+        return "ok"
+    if inst is not None and calendars.trading_days_between(latest.date(), now.date(), inst.exchange,
+                                                           inst.asset_class) < 2:
+        return "ok"
+    return "stale"
 
 
 def market_status(asset_class: str, tz: str, now: datetime | None = None, exchange: str | None = None) -> str:
@@ -54,7 +62,8 @@ def market_status(asset_class: str, tz: str, now: datetime | None = None, exchan
         return "closed" if local.weekday() == 5 or (local.weekday() == 6 and local.hour < 17) else "open"
     if not calendars.is_trading_day(local.date(), exchange, asset_class):
         return "closed"
-    return "open" if time(9, 30) <= local.time() < time(16, 0) else "closed"
+    start, end = calendars.session_hours(exchange)
+    return "open" if start <= local.time() < end else "closed"
 
 
 # ---------------------------------------------------------------- ingestion
@@ -249,7 +258,7 @@ def get_history(db: Session, inst: Instrument, timeframe: str = "1d", start: dat
     bars = [BarOut(time=r.time, open=r.open, high=r.high, low=r.low, close=r.close, volume=r.volume)
             for r in df.itertuples()]
     return HistoryOut(instrument_id=inst.id, timeframe=timeframe, provider_id=provider_id,
-                      freshness_status=freshness(provider_id, latest), bars=bars)
+                      freshness_status=freshness(provider_id, latest, inst=inst), bars=bars)
 
 
 def _quote_from_bars(db: Session, inst: Instrument) -> tuple[ProviderQuote, str]:
@@ -262,7 +271,7 @@ def _quote_from_bars(db: Session, inst: Instrument) -> tuple[ProviderQuote, str]
     close_ts = _session_close_utc(_session_date(last.timestamp, inst), _as_provider_dict(inst))
     return ProviderQuote(price=last.close, previous_close=last_two[1].close if len(last_two) > 1 else None,
                          market_timestamp=close_ts, currency=inst.currency, volume=last.volume,
-                         freshness_status=freshness(last.provider_id, close_ts)), last.provider_id
+                         freshness_status=freshness(last.provider_id, close_ts, inst=inst)), last.provider_id
 
 
 def get_quote(db: Session, inst: Instrument) -> QuoteOut:
@@ -337,7 +346,7 @@ def get_technicals(db: Session, inst: Instrument, timeframe: str = "1d") -> Tech
     as_of = df["time"].iloc[last]
     return TechnicalsOut(instrument_id=inst.id, timeframe=timeframe, as_of=as_of, latest=latest, trend=trend,
                          trend_methodology=ind.TREND_METHODOLOGY,
-                         freshness_status=freshness(provider_id, as_of), series=series)
+                         freshness_status=freshness(provider_id, as_of, inst=inst), series=series)
 
 
 def snapshot(db: Session, asset_classes: list[str] | None = None, spark_points: int = 30) -> list[SnapshotItem]:

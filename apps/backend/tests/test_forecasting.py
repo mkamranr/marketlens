@@ -47,9 +47,38 @@ def test_no_false_skill_on_random_walk():
     ctx = bt.build_context(_bars(1500, seed=3), HORIZONS["5d"], "equity")
     s = {n: bt.summarize(bt.score(bt.walk_forward(ctx, m), 5, ctx.horizon_bars)) for n, m in MODELS.items()}
     assert bt.status(s["random_walk"], s["random_walk"], True)[0] == "baseline"
-    for name in ("historical_drift", "ridge_features"):
+    for name in ("historical_drift", "ridge_features", "ar1", "trend_ewma", "garch"):
         assert bt.status(s[name], s["random_walk"], False)[0] != "validated"
     assert 0.7 < s["random_walk"]["coverage_80"] < 0.9
+
+
+def _bars_from_returns(r):
+    close = 100 * np.exp(np.cumsum(r))
+    time = pd.bdate_range("2020-01-01", periods=len(r), tz="UTC")
+    return pd.DataFrame({"time": time, "close": close, "high": close * 1.01, "low": close * 0.99,
+                         "volume": np.full(len(r), 1_500.0)})
+
+
+def test_ar1_recovers_autocorrelation():
+    rng = np.random.default_rng(7)
+    r = np.zeros(900)
+    for i in range(1, 900):
+        r[i] = 0.3 * r[i - 1] + 0.01 * rng.standard_normal()
+    ctx = bt.build_context(_bars_from_returns(r), HORIZONS["1d"], "equity")
+    t = 880
+    mu = MODELS["ar1"].predict(ctx, t, eligible_training(ctx, t)).mu
+    assert 0.2 < mu / ctx.log_ret[t] < 0.4  # one-day forecast ~ phi * last return
+
+
+def test_garch_volatility_reacts_to_a_shock():
+    rng = np.random.default_rng(11)
+    r = 0.01 * rng.standard_normal(900)
+    r[-20:] *= 4  # volatility shock in the last month
+    ctx = bt.build_context(_bars_from_returns(r), HORIZONS["5d"], "equity")
+    m = MODELS["garch"]
+    before, after = m.predict(ctx, 870, np.arange(0)), m.predict(ctx, 899, np.arange(0))
+    assert before.sigma > 0 and after.sigma > 1.5 * before.sigma
+    assert after.p_pos == 0.5 and after.q10 < 0 < after.q90
 
 
 def test_overlapping_horizons_need_independent_samples():

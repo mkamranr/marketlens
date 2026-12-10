@@ -49,7 +49,7 @@ providers:
     license: {redistribution: none, delay: end_of_day, plan: free}
 
 routing:
-  equity: [massive, marketstack]
+  equity: [massive, marketstack, alphavantage]   # non-US listings only via explicit meta.symbols tickers
   etf: [massive, marketstack]
   index: []            # no free source of official index levels; demo data
   crypto: [pyth, alphavantage]

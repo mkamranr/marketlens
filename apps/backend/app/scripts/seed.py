@@ -45,12 +45,12 @@ def seed(db: Session, backfill: bool = True) -> None:
         inst.industry = e.get("industry")
         inst.meta = {"aliases": e.get("aliases", []), **({"mock": e["mock"]} if "mock" in e else {}),
                      **({"symbols": e["symbols"]} if "symbols" in e else {})}
-        inst.active = True
+        inst.active = e.get("active", True)
     db.commit()
     seed_llm(db)
 
     if backfill:
-        for inst in db.scalars(select(Instrument)):
+        for inst in db.scalars(select(Instrument).where(Instrument.active.is_(True))):
             ensure_history(db, inst)
             log.info("history ready", extra={"extra_fields": {"symbol": inst.symbol}})
 

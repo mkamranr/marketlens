@@ -268,6 +268,19 @@ export interface RiskSection {
   general?: string[];
 }
 
+export interface EventStudy {
+  available: boolean;
+  reason?: string;
+  methodology: string;
+  windows: Record<string, { n: number; mean?: number; median?: number; pct_positive?: number; t_stat: number | null }>;
+  events: { filed: string; form: string; accession: string; event_day: string; beta: number; car: Record<string, number> }[];
+}
+
+export interface OnChainMetric {
+  id: string; label: string; value: number; unit: string; change_30d: number | null; as_of: string;
+  provider: string; url: string; stance: string; statement: string; status: string;
+}
+
 export interface Report {
   schema_version?: number;
   run_id: string;
@@ -323,6 +336,9 @@ export interface Report {
   sector?: Section & { assessment?: ContextAssessment | null; articles?: NewsCitation[] | null };
   correlation?: Section & { benchmarks?: { benchmark: string; name: string; correlation: number; beta: number | null;
     sessions: number; from: string; to: string }[] | null; methodology?: string | null };
+  event_study?: Section & { benchmark?: string | null; study?: EventStudy | null };
+  onchain?: Section & { chain?: string | null; metrics?: OnChainMetric[] | null; missing?: string[] | null;
+    methodology?: string | null };
   risk?: RiskSection;
   zones?: Zone[];
   invalidation?: string[];

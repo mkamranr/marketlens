@@ -3,11 +3,11 @@ import { ExternalLink, TriangleAlert } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { HORIZON_ORDER, IntervalPlot, modelColor, modelLabel, StatusTag } from "../components/Forecasts";
 import { useAuth } from "../components/Auth";
-import { AllFindings, Analogues, BullBear, ContextFactors, Contrarian, Correlation, Fundamentals, MacroTable, OutlookPanel, Risk, Zones } from "../components/ReportSections";
+import { AllFindings, Analogues, BullBear, ContextFactors, Contrarian, Correlation, EventStudyView, Fundamentals, MacroTable, OnChain, OutlookPanel, Risk, Zones } from "../components/ReportSections";
 import { RunStatusBadge, stanceTone, StepIcon, Tag } from "../components/research";
 import { Card, ErrorState, FreshnessBadge, InfoTip, Loading } from "../components/ui";
 import { WorkflowChart } from "../components/Workflow";
-import { formatNumber, formatPct, formatPrice, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
+import { formatNumber, formatMoney, formatPct, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
 import { research, type Progress, type Report } from "../services/api";
 
 const ACTIVE = new Set(["queued", "running"]);
@@ -214,6 +214,12 @@ function ReportView({ report }: { report: Report }) {
           {report.risk && <Card title="Risk assessment"><Risk r={report.risk} /></Card>}
         </div>
       )}
+      {report.event_study && report.instrument.asset_class === "equity" && (
+        <Card title="Event study: reactions to past SEC filings"><EventStudyView e={report.event_study} /></Card>
+      )}
+      {report.onchain && report.instrument.asset_class === "crypto" && (
+        <Card title="On-chain activity"><OnChain o={report.onchain} /></Card>
+      )}
       {v2 && (
         <div className="grid gap-6 lg:grid-cols-2">
           <Card title="Analytical zones"><Zones zones={report.zones ?? []} currency={priceUnit(report.instrument)} /></Card>
@@ -282,7 +288,7 @@ export function ResearchRun() {
           </h1>
           {r?.snapshot && (
             <p className="mt-1 flex items-center gap-2 text-sm text-ink-300">
-              {formatPrice(r.snapshot.price, priceUnit(r.instrument))} as of {formatUtc(r.snapshot.market_timestamp)}
+              {formatMoney(r.snapshot.price, priceUnit(r.instrument))} as of {formatUtc(r.snapshot.market_timestamp)}
               <FreshnessBadge status={r.snapshot.freshness_status} />
             </p>
           )}

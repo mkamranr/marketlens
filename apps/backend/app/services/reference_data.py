@@ -90,20 +90,17 @@ def set_sec_user_agent(db: Session, value: str | None) -> dict:
 
 # ---------------------------------------------------------------- fundamentals
 
-def fundamentals(db: Session, inst: Instrument, price: float | None = None) -> dict:
-    """Latest fiscal-year metrics from SEC filings for US-listed equities; other asset classes do not apply."""
-    if inst.asset_class != "equity":
-        return {"available": False, "reason": f"company fundamentals do not apply to {inst.asset_class} instruments"}
+def _sec_summary(db: Session, inst: Instrument) -> tuple[dict | None, str, datetime | None, dict | None]:
+    """(summary, status, fetched_at, company) from SEC filings; on failure summary is None and status the reason."""
     ua = sec_user_agent(db)
     if not ua:
-        return {"available": False, "reason": "unavailable: set the SEC EDGAR contact in Settings > Reference data"}
-
+        return None, "unavailable: set the SEC EDGAR contact in Settings > Reference data", None, None
     tickers, status, _ = _cached(db, "sec_tickers", "all", TICKERS_TTL, "sec_edgar", lambda: sec_edgar.ticker_map(ua))
     if tickers is None:
-        return {"available": False, "reason": status}
+        return None, status, None, None
     company = tickers.get(inst.symbol.upper())
     if company is None:
-        return {"available": False, "reason": f"unavailable: {inst.symbol} is not an SEC registrant with XBRL filings"}
+        return None, f"unavailable: {inst.symbol} is not an SEC registrant with XBRL filings", None, None
 
     def fetch():
         summary = sec_edgar.summarize(sec_edgar.company_facts(company["cik"], ua))
@@ -112,6 +109,14 @@ def fundamentals(db: Session, inst: Instrument, price: float | None = None) -> d
         return summary
 
     summary, status, fetched_at = _cached(db, "sec_facts", inst.symbol.upper(), FACTS_TTL, "sec_edgar", fetch)
+    return summary, status, fetched_at, company
+
+
+def fundamentals(db: Session, inst: Instrument, price: float | None = None) -> dict:
+    """Latest fiscal-year metrics from SEC filings for US-listed equities; other asset classes do not apply."""
+    if inst.asset_class != "equity":
+        return {"available": False, "reason": f"company fundamentals do not apply to {inst.asset_class} instruments"}
+    summary, status, fetched_at, company = _sec_summary(db, inst)
     if summary is None:
         return {"available": False, "reason": status}
     cik = company["cik"]
@@ -123,6 +128,19 @@ def fundamentals(db: Session, inst: Instrument, price: float | None = None) -> d
             "metrics": {**summary["metrics"], **sec_edgar.valuation(summary, price)},
             "url": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik:010d}&type=10-K",
             "source_id": f"sec:{cik}:{summary.get('accession') or summary['period_end']}"}
+
+
+def filing_events(db: Session, inst: Instrument) -> dict:
+    """Dates of the company's periodic SEC reports (10-Q/10-K), used as events for the event study."""
+    if inst.asset_class != "equity":
+        return {"available": False, "reason": f"filing events do not apply to {inst.asset_class} instruments"}
+    summary, status, _, company = _sec_summary(db, inst)
+    if summary is None:
+        return {"available": False, "reason": status}
+    if not summary.get("filings"):
+        return {"available": False, "reason": "unavailable: no filing dates in the cached SEC data yet "
+                                              "(they are added when the weekly SEC refresh runs)"}
+    return {"available": True, "status": status, "cik": company["cik"], "filings": summary["filings"]}
 
 
 def _num(v) -> float | None:

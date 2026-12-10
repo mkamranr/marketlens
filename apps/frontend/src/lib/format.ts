@@ -9,6 +9,12 @@ export function formatPrice(value: number | null | undefined, currency = "USD"):
   }).format(value);
 }
 
+/** Price with its unit when that isn't USD: "3,820.50 GBX" (pence), "2,850.00 JPY", "$210.00". */
+export function formatMoney(value: number | null | undefined, unit = "USD"): string {
+  const s = formatPrice(value, unit);
+  return unit === "USD" || s === "—" ? s : s + " " + unit;
+}
+
 /** Currency to format a price in: index levels are points, not money. */
 export function priceUnit(i: { asset_class: string; currency: string }): string {
   return i.asset_class === "index" ? "PTS" : i.currency;

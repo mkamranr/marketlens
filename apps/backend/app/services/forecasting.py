@@ -207,8 +207,9 @@ def evaluate_outcomes(db: Session) -> int:
 # ---------------------------------------------------------------- performance
 
 def performance(db: Session, horizon: str | None = None, asset_class: str | None = None) -> dict:
-    """Pooled out-of-sample backtest metrics per horizon and model, plus live forecast outcomes."""
-    stmt = select(ModelEvaluation)
+    """Pooled out-of-sample backtest metrics per horizon and model (active instruments), plus live outcomes."""
+    stmt = (select(ModelEvaluation).join(Instrument, Instrument.id == ModelEvaluation.instrument_id)
+            .where(Instrument.active.is_(True)))  # retired instruments no longer count
     if horizon:
         stmt = stmt.where(ModelEvaluation.horizon == horizon)
     if asset_class:

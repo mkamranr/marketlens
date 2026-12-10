@@ -9,7 +9,7 @@ type Step = Progress["steps"][number];
 const SHORT: Record<string, string> = {
   validate_request: "Validate", market_data: "Market data", technical_analysis: "Technical",
   historical_patterns: "Analogues", quant_forecast: "Forecasts", fundamental_analysis: "Fundamentals",
-  correlation: "Correlation", news_gathering: "News search", news_analysis: "News", macro_analysis: "Macro",
+  event_study: "Event study", correlation: "Correlation", onchain_analysis: "On-chain", news_gathering: "News search", news_analysis: "News", macro_analysis: "Macro",
   sector_analysis: "Sector", risk_assessment: "Risk", contrarian_review: "Contrarian", validation: "Validation",
   synthesis: "Synthesis", report: "Report",
 };

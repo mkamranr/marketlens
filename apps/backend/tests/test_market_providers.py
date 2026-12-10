@@ -143,6 +143,17 @@ def test_pyth_history_and_session_dates(transport):
     assert not p.supports({**btc, "symbol": "SPX", "asset_class": "index"})
 
 
+def test_non_us_listings_need_an_explicit_provider_ticker():
+    shel = {"symbol": "SHEL", "asset_class": "equity", "timezone": "Europe/London", "currency": "GBX", "meta": {}}
+    av = AlphaVantageProvider("alphavantage", {"limits": {}}, SECRET)
+    ms = MarketstackProvider("marketstack", {"limits": {}}, SECRET)
+    assert not av.supports(shel) and not ms.supports(shel)  # never guess a ticker on the wrong exchange
+    mapped = {**shel, "meta": {"symbols": {"alphavantage": "SHEL.LON", "marketstack": "SHEL.XLON"}}}
+    assert av.supports(mapped) and av._query(mapped)["symbol"] == "SHEL.LON" and ms.supports(mapped)
+    assert av.supports(EQUITY) and ms.supports(EQUITY)
+    assert not MassiveProvider("massive", {"limits": {}}, SECRET).supports(mapped)
+
+
 def test_incomplete_session_is_dropped():
     rows = [(date(2026, 12, 7), {"open": 1, "high": 1, "low": 1, "close": 1}),
             (date(2026, 12, 8), {"open": 1, "high": 1, "low": 1, "close": 1})]

@@ -8,7 +8,7 @@ import { useAuth } from "../components/Auth";
 import { RunStatusBadge } from "../components/research";
 import { ForecastCard } from "../components/ForecastCard";
 import { Card, Change, ErrorState, FreshnessBadge, InfoTip, Loading, Segmented } from "../components/ui";
-import { daysAgoIso, formatCompact, formatNumber, formatPct, formatPrice, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
+import { daysAgoIso, formatCompact, formatNumber, formatMoney, formatPct, formatUtc, priceUnit, TREND_LABELS } from "../lib/format";
 import { api, monitoring, research, type Instrument, type Quote, type Timeframe } from "../services/api";
 
 type Range = "3M" | "6M" | "1Y" | "5Y" | "ALL";
@@ -62,7 +62,7 @@ function Header({ inst, quote }: { inst: Instrument; quote?: Quote }) {
       {quote && (
         <div className="text-right">
           <div className="flex items-baseline justify-end gap-3">
-            <span className="text-3xl font-semibold tabular-nums">{formatPrice(quote.price, priceUnit(inst))}</span>
+            <span className="text-3xl font-semibold tabular-nums">{formatMoney(quote.price, priceUnit(inst))}</span>
             <Change fraction={quote.change_pct} className="text-base" />
           </div>
           <div className="mt-1 flex flex-wrap items-center justify-end gap-2 text-xs text-ink-400">

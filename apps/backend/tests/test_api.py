@@ -85,7 +85,8 @@ def test_snapshot_and_data_status(client):
     items = client.get("/api/v1/market/snapshot", params={"asset_class": ["crypto"]}).json()
     assert len(items) == 3 and all(len(i["sparkline"]) == 30 for i in items)
     status = client.get("/api/v1/system/data-status").json()
-    assert status["demo_mode"] is True and {"SPX", "BTC-USD"} <= set(status["demo_instruments"])
+    assert status["demo_mode"] is True and {"SPY", "BTC-USD"} <= set(status["demo_instruments"])
+    assert "SPX" not in status["demo_instruments"]  # inactive indices are not served or listed
     mock = next(p for p in status["providers"] if p["id"] == "mock")
     assert mock["bar_count"] > 0
     assert {p["id"] for p in status["providers"]} >= {"massive", "marketstack", "pyth", "alphavantage"}
@@ -98,3 +99,16 @@ def test_alembic_migration_creates_schema(tmp_path):
     tables = set(inspect(create_engine(url)).get_table_names())
     assert {"instruments", "market_bars", "market_quotes", "data_providers", "llm_providers", "news_articles",
             "research_runs", "agent_runs", "evidence_items", "audit_logs"} <= tables
+
+
+def test_seed_keeps_inactive_instruments_inactive(client, db):
+    from sqlalchemy import select
+
+    from app.models import Instrument
+    from app.scripts.seed import seed
+
+    seed(db, backfill=False)  # re-seeding must not re-activate instruments marked `active: false`
+    spx = db.scalar(select(Instrument).where(Instrument.symbol == "SPX"))
+    assert spx is not None and spx.active is False
+    assert client.get("/api/v1/instruments/search", params={"q": "SPX"}).json() == []
+    assert not any(i["instrument"]["symbol"] == "SPX" for i in client.get("/api/v1/market/snapshot").json())

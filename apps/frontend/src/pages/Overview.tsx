@@ -146,26 +146,26 @@ function ForecastModelsCard() {
 export function Overview() {
   const { data, error, isLoading } = useQuery({
     queryKey: ["snapshot", "overview"],
-    queryFn: () => api.snapshot(["index", "crypto"]),
+    queryFn: () => api.snapshot(["etf", "crypto"]),
     refetchInterval: 60_000,
   });
-  const spx = data?.find((d) => d.instrument.symbol === "SPX") ?? data?.[0];
+  const spy = data?.find((d) => d.instrument.symbol === "SPY") ?? data?.[0];
 
   return (
     <div className="mx-auto max-w-7xl space-y-6">
       <div>
         <h1 className="text-2xl font-semibold">Market overview</h1>
-        <p className="text-sm text-ink-400">Major indices and crypto · {formatUtc(new Date().toISOString())}</p>
+        <p className="text-sm text-ink-400">Major ETFs and crypto · {formatUtc(new Date().toISOString())}</p>
       </div>
 
       {isLoading ? <Loading /> : error ? <ErrorState error={error} /> : (
-        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-6">
+        <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
           {data!.map((item) => <QuoteCard key={item.instrument.id} item={item} />)}
         </div>
       )}
 
       <div className="grid gap-6 lg:grid-cols-3">
-        {spx && <MarketOverviewChart item={spx} />}
+        {spy && <MarketOverviewChart item={spy} />}
         <LatestResearchCard />
       </div>
 

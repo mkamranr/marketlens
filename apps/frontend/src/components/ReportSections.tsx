@@ -1,7 +1,7 @@
 import { ArrowDownRight, ArrowRight, ArrowUpRight, CircleHelp, ExternalLink } from "lucide-react";
 import { useState } from "react";
-import { formatCompact, formatNumber, formatPct, formatPrice, formatUtc, TREND_LABELS } from "../lib/format";
-import type { ContextAssessment, Finding, Outlook, OutlookLabel, Report, ReportForecast } from "../services/api";
+import { formatCompact, formatMoney, formatNumber, formatPct, formatPrice, formatUtc, TREND_LABELS } from "../lib/format";
+import type { ContextAssessment, Finding, OnChainMetric, Outlook, OutlookLabel, Report, ReportForecast } from "../services/api";
 import { StatusTag } from "./Forecasts";
 import { stanceTone, Tag } from "./research";
 import { InfoTip, Segmented } from "./ui";
@@ -363,6 +363,80 @@ export function Correlation({ c }: { c: NonNullable<Report["correlation"]> }) {
   );
 }
 
+export function EventStudyView({ e }: { e: NonNullable<Report["event_study"]> }) {
+  const s = e.study;
+  if (!s) return <p className="text-sm text-ink-400">{skipped(e, "Event study")}</p>;
+  const pct = (v: number | undefined) => (v == null ? "—" : formatPct(v, 2));
+  return (
+    <div className="space-y-2">
+      {!s.available && <p className="text-sm text-warn">{s.reason}; shown for reference only.</p>}
+      <table className="w-full text-sm">
+        <thead><tr className="text-left text-xs text-ink-400">
+          <th className="pb-1 font-medium">Window (sessions)</th><th className="pb-1 text-right font-medium">Events</th>
+          <th className="pb-1 text-right font-medium">Mean CAR</th><th className="pb-1 text-right font-medium">Median</th>
+          <th className="pb-1 text-right font-medium">Positive</th><th className="pb-1 text-right font-medium">t-stat</th></tr></thead>
+        <tbody>
+          {Object.entries(s.windows).map(([w, r]) => (
+            <tr key={w} className="border-t border-ink-700">
+              <td className="py-1.5">{w}</td><td className="text-right tabular-nums">{r.n}</td>
+              <td className="text-right tabular-nums">{pct(r.mean)}</td><td className="text-right tabular-nums">{pct(r.median)}</td>
+              <td className="text-right tabular-nums">{r.pct_positive != null ? Math.round(r.pct_positive * 100) + "%" : "—"}</td>
+              <td className="text-right tabular-nums">{r.t_stat != null ? formatNumber(r.t_stat, 1) : "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {s.events.length > 0 && (
+        <details className="text-xs text-ink-300">
+          <summary className="cursor-pointer text-ink-400">Events used ({s.events.length})</summary>
+          <ul className="mt-1 space-y-0.5">
+            {s.events.map((ev) => (
+              <li key={ev.accession} className="tabular-nums">{ev.form} filed {ev.filed} (event day {ev.event_day}):
+                {" "}{formatPct(ev.car["[-1,+1]"], 2)} over [-1,+1], beta {formatNumber(ev.beta, 2)}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <p className="text-xs text-ink-400">{s.methodology} Benchmark: {e.benchmark}. Describes past reactions; not scored and not a forecast.</p>
+    </div>
+  );
+}
+
+function onchainValue(m: OnChainMetric): string {
+  if (m.unit === "USD") return "$" + formatNumber(m.value / 1e9, 1) + "B";
+  if (m.unit === "fraction") return formatPct(m.value, 1);
+  return formatNumber(m.value, m.value >= 100 ? 0 : 1) + " " + m.unit;
+}
+
+export function OnChain({ o }: { o: NonNullable<Report["onchain"]> }) {
+  const rows = o.metrics ?? [];
+  if (!rows.length) return <p className="text-sm text-ink-400">{skipped(o, "On-chain analysis")}</p>;
+  return (
+    <div className="space-y-2">
+      <table className="w-full text-sm">
+        <thead><tr className="text-left text-xs text-ink-400">
+          <th className="pb-1 font-medium">{o.chain} metric</th><th className="pb-1 text-right font-medium">Value</th>
+          <th className="pb-1 text-right font-medium">30-day change</th><th className="pb-1 pl-3 font-medium">Reading</th>
+          <th className="pb-1 pl-3 font-medium">Source</th></tr></thead>
+        <tbody>
+          {rows.map((m) => (
+            <tr key={m.id} className="border-t border-ink-700">
+              <td className="py-1.5">{m.label}</td>
+              <td className="text-right tabular-nums">{onchainValue(m)}</td>
+              <td className="text-right tabular-nums">{m.change_30d != null ? formatPct(m.change_30d, 1) : "—"}</td>
+              <td className="pl-3"><Tag tone={stanceTone(m.stance)}>{m.stance === "bullish" ? "supportive" : m.stance === "bearish" ? "adverse" : "context"}</Tag></td>
+              <td className="pl-3 text-xs text-ink-400"><a href={m.url} target="_blank" rel="noreferrer" className="underline">{m.provider}</a>
+                {" "}{m.as_of}{m.status === "stale_cache" && " (cached)"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {(o.missing ?? []).length > 0 && <p className="text-xs text-warn">Unavailable: {o.missing!.join("; ")}.</p>}
+      {o.methodology && <p className="text-xs text-ink-400">{o.methodology}</p>}
+    </div>
+  );
+}
+
 export function Risk({ r }: { r: NonNullable<Report["risk"]> }) {
   const m = r.metrics;
   if (!m) return <p className="text-sm text-ink-400">Risk assessment {r.status ?? "unavailable"}.</p>;
@@ -401,7 +475,7 @@ export function Zones({ zones, currency }: { zones: NonNullable<Report["zones"]>
           <li key={z.kind} className="rounded-lg bg-ink-900 p-3 text-sm">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <span className="font-medium capitalize">{z.kind.replace(/_/g, " ")}</span>
-              <span className="tabular-nums">{formatPrice(z.low, currency)} – {formatPrice(z.high, currency)}</span>
+              <span className="tabular-nums">{formatPrice(z.low, currency)} – {formatMoney(z.high, currency)}</span>
             </div>
             <p className="mt-1 text-xs text-ink-300">{z.methodology}. Invalidation: {z.invalidation}. Uncertainty: {z.uncertainty}.</p>
             <p className="mt-0.5 text-[11px] text-ink-400">as of {formatUtc(z.as_of)}</p>

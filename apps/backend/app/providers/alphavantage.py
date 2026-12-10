@@ -34,6 +34,8 @@ class AlphaVantageProvider(HttpProvider):
             return dict(override)
         ac, sym = instrument["asset_class"], instrument["symbol"]
         if ac in ("equity", "etf"):
+            if not override and instrument.get("currency") != "USD":
+                return None  # non-US listings need an explicit ticker (e.g. SHEL.LON); never guessed
             return {"function": "TIME_SERIES_DAILY", "symbol": override or sym, "outputsize": "compact"}
         if ac == "forex" and len(sym) == 6:
             return {"function": "FX_DAILY", "from_symbol": sym[:3], "to_symbol": sym[3:], "outputsize": "full"}

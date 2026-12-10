@@ -17,6 +17,7 @@ from app.db.session import get_session_factory
 from app.models import ProviderCall
 from app.providers.base import RawBar
 from app.providers.mock import UTC_SESSION, _session_close_utc
+from app.quantitative import calendars
 
 
 class ProviderError(Exception):
@@ -161,7 +162,8 @@ def session_open(d: date, instrument: dict) -> datetime:
     """Bar timestamp convention shared with the mock provider: the session OPEN."""
     if instrument["asset_class"] in UTC_SESSION:
         return datetime.combine(d, time(0, 0), tzinfo=timezone.utc)
-    return datetime.combine(d, time(9, 30), tzinfo=ZoneInfo(instrument["timezone"]))
+    return datetime.combine(d, calendars.session_hours(instrument.get("exchange"))[0],
+                            tzinfo=ZoneInfo(instrument["timezone"]))
 
 
 def completed_bars(rows: list[tuple[date, dict]], instrument: dict, start: date, end: date,

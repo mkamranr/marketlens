@@ -5,10 +5,11 @@
 # adapters derive it (AAPL -> AAPL, BTC-USD -> Crypto.BTC/USD on Pyth, EURUSD -> FX_DAILY EUR/USD on Alpha Vantage).
 
 instruments:
-  # Indices
-  - {symbol: SPX, name: S&P 500, asset_class: index, exchange: INDEX, currency: USD, timezone: America/New_York, aliases: ['S&P 500', 'S&P500'], mock: {price: 2500, drift: 0.11, vol: 0.18}}
-  - {symbol: NDX, name: NASDAQ 100, asset_class: index, exchange: INDEX, currency: USD, timezone: America/New_York, aliases: [Nasdaq 100, Nasdaq-100], mock: {price: 6300, drift: 0.15, vol: 0.22}}
-  - {symbol: DJI, name: Dow Jones Industrial Average, asset_class: index, exchange: INDEX, currency: USD, timezone: America/New_York, aliases: [Dow Jones, the Dow], mock: {price: 23300, drift: 0.08, vol: 0.17}}
+  # Indices: inactive. No configured provider has official index levels, so they would only ever show demo data;
+  # the S&P 500 and Nasdaq-100 are followed through SPY and QQQ instead. Rows are kept for existing history and links.
+  - {symbol: SPX, name: S&P 500, asset_class: index, exchange: INDEX, currency: USD, timezone: America/New_York, active: false, mock: {price: 2500, drift: 0.11, vol: 0.18}}
+  - {symbol: NDX, name: NASDAQ 100, asset_class: index, exchange: INDEX, currency: USD, timezone: America/New_York, active: false, mock: {price: 6300, drift: 0.15, vol: 0.22}}
+  - {symbol: DJI, name: Dow Jones Industrial Average, asset_class: index, exchange: INDEX, currency: USD, timezone: America/New_York, active: false, mock: {price: 23300, drift: 0.08, vol: 0.17}}
   # Equities
   - {symbol: AAPL, name: Apple Inc., asset_class: equity, exchange: NASDAQ, currency: USD, timezone: America/New_York, sector: Technology, industry: Consumer Electronics, aliases: [Apple], mock: {price: 39, drift: 0.25, vol: 0.30}}
   - {symbol: MSFT, name: Microsoft Corporation, asset_class: equity, exchange: NASDAQ, currency: USD, timezone: America/New_York, sector: Technology, industry: Software, aliases: [Microsoft], mock: {price: 100, drift: 0.22, vol: 0.28}}
@@ -16,9 +17,26 @@ instruments:
   - {symbol: TSLA, name: Tesla Inc., asset_class: equity, exchange: NASDAQ, currency: USD, timezone: America/New_York, sector: Consumer Cyclical, industry: Automobiles, aliases: [Tesla], mock: {price: 22, drift: 0.35, vol: 0.60}}
   - {symbol: AMZN, name: Amazon.com Inc., asset_class: equity, exchange: NASDAQ, currency: USD, timezone: America/New_York, sector: Consumer Cyclical, industry: Internet Retail, aliases: [Amazon], mock: {price: 75, drift: 0.15, vol: 0.32}}
   - {symbol: JPM, name: JPMorgan Chase & Co., asset_class: equity, exchange: NYSE, currency: USD, timezone: America/New_York, sector: Financial Services, industry: Banks, aliases: [JPMorgan, JP Morgan], mock: {price: 97, drift: 0.14, vol: 0.26}}
+  # International equities, priced in local currency (GBX = pence). `symbols.alphavantage` tickers were checked
+  # against Alpha Vantage; listings without a working free source (ADX, DFM, Tokyo, Hong Kong) use DEMO data.
+  - {symbol: FAB, name: First Abu Dhabi Bank, asset_class: equity, exchange: ADX, currency: AED, timezone: Asia/Dubai, sector: Financial Services, industry: Banks, aliases: [First Abu Dhabi Bank], mock: {price: 14, drift: 0.05, vol: 0.25}}
+  - {symbol: ALDAR, name: Aldar Properties, asset_class: equity, exchange: ADX, currency: AED, timezone: Asia/Dubai, sector: Real Estate, industry: Real Estate Development, aliases: [Aldar], mock: {price: 2.2, drift: 0.15, vol: 0.30}}
+  - {symbol: EMAAR, name: Emaar Properties, asset_class: equity, exchange: DFM, currency: AED, timezone: Asia/Dubai, sector: Real Estate, industry: Real Estate Development, aliases: [Emaar], mock: {price: 4.2, drift: 0.12, vol: 0.32}}
+  - {symbol: DEWA, name: Dubai Electricity and Water Authority, asset_class: equity, exchange: DFM, currency: AED, timezone: Asia/Dubai, sector: Utilities, industry: Utilities - Regulated, aliases: [Dubai Electricity and Water Authority], mock: {price: 2.5, drift: 0.03, vol: 0.18}}
+  - {symbol: SHEL, name: Shell plc, asset_class: equity, exchange: LSE, currency: GBX, timezone: Europe/London, sector: Energy, industry: Oil & Gas Integrated, aliases: [Shell plc], symbols: {alphavantage: SHEL.LON}, mock: {price: 2300, drift: 0.05, vol: 0.28}}
+  - {symbol: AZN, name: AstraZeneca plc, asset_class: equity, exchange: LSE, currency: GBX, timezone: Europe/London, sector: Healthcare, industry: Drug Manufacturers, aliases: [AstraZeneca], symbols: {alphavantage: AZN.LON}, mock: {price: 6000, drift: 0.10, vol: 0.22}}
+  - {symbol: HSBA, name: HSBC Holdings plc, asset_class: equity, exchange: LSE, currency: GBX, timezone: Europe/London, sector: Financial Services, industry: Banks, aliases: [HSBC], symbols: {alphavantage: HSBA.LON}, mock: {price: 640, drift: 0.06, vol: 0.25}}
+  - {symbol: SAP, name: SAP SE, asset_class: equity, exchange: XETRA, currency: EUR, timezone: Europe/Berlin, sector: Technology, industry: Software, aliases: [SAP SE], symbols: {alphavantage: SAP.DEX}, mock: {price: 90, drift: 0.14, vol: 0.26}}
+  - {symbol: SIE, name: Siemens AG, asset_class: equity, exchange: XETRA, currency: EUR, timezone: Europe/Berlin, sector: Industrials, industry: Specialty Industrial Machinery, aliases: [Siemens], symbols: {alphavantage: SIE.DEX}, mock: {price: 95, drift: 0.10, vol: 0.25}}
+  - {symbol: ASML, name: ASML Holding N.V., asset_class: equity, exchange: EURONEXT, currency: EUR, timezone: Europe/Amsterdam, sector: Technology, industry: Semiconductor Equipment, aliases: [ASML], symbols: {alphavantage: ASML.AMS}, mock: {price: 140, drift: 0.25, vol: 0.35}}
+  - {symbol: MC, name: LVMH Moet Hennessy Louis Vuitton, asset_class: equity, exchange: EURONEXT, currency: EUR, timezone: Europe/Paris, sector: Consumer Cyclical, industry: Luxury Goods, aliases: [LVMH], symbols: {alphavantage: MC.PAR}, mock: {price: 260, drift: 0.12, vol: 0.28}}
+  - {symbol: '7203', name: Toyota Motor Corporation, asset_class: equity, exchange: TSE, currency: JPY, timezone: Asia/Tokyo, sector: Consumer Cyclical, industry: Auto Manufacturers, aliases: [Toyota], mock: {price: 1400, drift: 0.10, vol: 0.27}}
+  - {symbol: '6758', name: Sony Group Corporation, asset_class: equity, exchange: TSE, currency: JPY, timezone: Asia/Tokyo, sector: Technology, industry: Consumer Electronics, aliases: [Sony], mock: {price: 1000, drift: 0.15, vol: 0.30}}
+  - {symbol: '0700', name: Tencent Holdings Ltd., asset_class: equity, exchange: HKEX, currency: HKD, timezone: Asia/Hong_Kong, sector: Communication Services, industry: Internet Content, aliases: [Tencent], mock: {price: 340, drift: 0.08, vol: 0.35}}
+  - {symbol: '9988', name: Alibaba Group Holding Ltd., asset_class: equity, exchange: HKEX, currency: HKD, timezone: Asia/Hong_Kong, sector: Consumer Cyclical, industry: Internet Retail, aliases: [Alibaba], mock: {price: 180, drift: 0.02, vol: 0.40}}
   # ETFs
-  - {symbol: SPY, name: SPDR S&P 500 ETF Trust, asset_class: etf, exchange: NYSE Arca, currency: USD, timezone: America/New_York, mock: {price: 250, drift: 0.11, vol: 0.18}}
-  - {symbol: QQQ, name: Invesco QQQ Trust, asset_class: etf, exchange: NASDAQ, currency: USD, timezone: America/New_York, mock: {price: 155, drift: 0.15, vol: 0.22}}
+  - {symbol: SPY, name: SPDR S&P 500 ETF Trust, asset_class: etf, exchange: NYSE Arca, currency: USD, timezone: America/New_York, aliases: ['S&P 500', 'S&P500'], mock: {price: 250, drift: 0.11, vol: 0.18}}
+  - {symbol: QQQ, name: Invesco QQQ Trust, asset_class: etf, exchange: NASDAQ, currency: USD, timezone: America/New_York, aliases: [Nasdaq 100, Nasdaq-100], mock: {price: 155, drift: 0.15, vol: 0.22}}
   # Crypto (trades continuously)
   - {symbol: BTC-USD, name: Bitcoin, asset_class: crypto, exchange: CRYPTO, currency: USD, timezone: UTC, aliases: [Bitcoin, BTC], mock: {price: 3800, drift: 0.55, vol: 0.65}}
   - {symbol: ETH-USD, name: Ethereum, asset_class: crypto, exchange: CRYPTO, currency: USD, timezone: UTC, aliases: [Ethereum, Ether], mock: {price: 140, drift: 0.50, vol: 0.75}}

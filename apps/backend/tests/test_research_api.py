@@ -19,7 +19,10 @@ def test_research_run_end_to_end(client, instrument_id):
     assert client.get(f"/api/v1/research/{run_id}").json()["status"] == "completed"
 
     progress = client.get(f"/api/v1/research/{run_id}/progress").json()
-    assert {s["name"]: s["status"] for s in progress["steps"]} == {n: "completed" for n, _, _ in STEPS}
+    expected = {n: "completed" for n, _, _ in STEPS}
+    expected["event_study"] = "skipped"  # needs the SEC contact, which tests never configure
+    expected["onchain_analysis"] = "skipped"  # crypto only
+    assert {s["name"]: s["status"] for s in progress["steps"]} == expected
     assert ["synthesis", "report"] in progress["edges"]
     tech = next(s for s in progress["steps"] if s["name"] == "technical_analysis")
     assert tech["provider_id"] == "mock" and tech["duration_s"] is not None

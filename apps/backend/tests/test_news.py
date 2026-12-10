@@ -36,7 +36,9 @@ def test_match_instruments_uses_whole_words(db):
     assert matched("Pineapple prices and Applebee's earnings") == {}
     assert matched("Markets wrap", "Nvidia and TSLA moved") == {"NVDA": "body_mention", "TSLA": "body_mention"}
     assert "TSLA" not in matched("tsla lowercase is not a ticker mention")
-    assert matched("S&P 500 closes higher") == {"SPX": "title_mention"}
+    assert matched("S&P 500 closes higher") == {"SPY": "title_mention"}
+    assert matched("Markets open at 0700 GMT") == {}  # numeric tickers (Tencent 0700) match by alias only
+    assert matched("Tencent shares rise") == {"0700": "title_mention"}
 
 
 def test_ingest_deduplicates_by_canonical_url(db):

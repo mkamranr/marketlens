@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { InstrumentPicker } from "../components/InstrumentPicker";
 import { OutlookBadge } from "../components/ReportSections";
 import { Card, Change, ErrorState, FreshnessBadge, Loading } from "../components/ui";
-import { formatPrice, formatUtc, priceUnit } from "../lib/format";
+import { formatMoney, formatUtc, priceUnit } from "../lib/format";
 import { monitoring, type Watchlist } from "../services/api";
 
 const btn = "rounded-lg border border-ink-600 px-3 py-1.5 text-sm hover:bg-ink-700 disabled:opacity-50";
@@ -66,7 +66,7 @@ function WatchlistCard({ wl }: { wl: Watchlist }) {
                     <Link to={`/instruments/${i.id}`} className="font-semibold hover:underline">{i.symbol}</Link>
                     <span className="block text-xs text-ink-400">{i.name}</span>
                   </td>
-                  <td className="py-2 text-right tabular-nums">{quote ? formatPrice(quote.price, priceUnit(i)) : "—"}</td>
+                  <td className="py-2 text-right tabular-nums">{quote ? formatMoney(quote.price, priceUnit(i)) : "—"}</td>
                   <td className="py-2 text-right">{quote ? <Change fraction={quote.change_pct} /> : "—"}</td>
                   <td className="py-2 pl-4">
                     {quote ? <><FreshnessBadge status={quote.freshness_status} /><span className="block text-[11px] text-ink-400">{formatUtc(quote.market_timestamp)}</span></>

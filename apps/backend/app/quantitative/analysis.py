@@ -169,6 +169,51 @@ def correlation(target: pd.DataFrame, bench: pd.DataFrame, window: int = 252) ->
             if var_b > 0 else None, "sessions": int(len(j)), "from": str(j.index[0])[:10], "to": str(j.index[-1])[:10]}
 
 
+# ---------------------------------------------------------------- event study
+
+EVENT_WINDOWS = {"[-1,+1]": (-1, 1), "[0,+5]": (0, 5), "[0,+20]": (0, 20)}
+ESTIMATION = (-250, -30)  # market-model estimation window, in sessions relative to the event day
+MIN_EVENTS, MAX_EVENTS = 4, 12
+EVENT_METHOD = ("Market model: daily simple returns regressed on the benchmark over sessions -250 to -30 before "
+                "each event (OLS alpha and beta); abnormal return = actual minus model return; cumulative abnormal "
+                "returns (CAR) summed over each window. Event day = the filing date, or the next session if it was "
+                "not a trading day. Only events whose full window ended before the latest bar are used (last 12). "
+                "t-statistic = mean CAR / (standard deviation / sqrt(n)).")
+
+
+def event_study(target: pd.DataFrame, bench: pd.DataFrame, events: list[dict]) -> dict:
+    """Average abnormal returns around past events (`events`: dicts with an ISO `filed` date) vs a benchmark."""
+    a = pd.Series(target["close"].astype(float).pct_change().to_numpy(), index=_dates(target))
+    b = pd.Series(bench["close"].astype(float).pct_change().to_numpy(), index=_dates(bench))
+    j = pd.concat([a, b], axis=1, join="inner").dropna()
+    dates, ra, rb = j.index.to_numpy().astype("datetime64[D]"), j.iloc[:, 0].to_numpy(), j.iloc[:, 1].to_numpy()
+    last_post = max(hi for _, hi in EVENT_WINDOWS.values())
+    rows = []
+    for e in events:
+        day0 = int(np.searchsorted(dates, np.datetime64(e["filed"])))
+        if day0 + ESTIMATION[0] < 0 or day0 + last_post >= len(dates):
+            continue  # not enough history before, or the post-event window has not finished yet
+        est = slice(day0 + ESTIMATION[0], day0 + ESTIMATION[1])
+        var_m = float(rb[est].var())
+        beta = float(np.mean((ra[est] - ra[est].mean()) * (rb[est] - rb[est].mean())) / var_m) if var_m > 0 else 0.0
+        alpha = float(ra[est].mean() - beta * rb[est].mean())
+        ar = ra - (alpha + beta * rb)
+        rows.append({**{k: e.get(k) for k in ("filed", "form", "accession")}, "event_day": str(dates[day0]),
+                     "beta": beta, "car": {w: float(ar[day0 + lo: day0 + hi + 1].sum())
+                                           for w, (lo, hi) in EVENT_WINDOWS.items()}})
+    rows = rows[-MAX_EVENTS:]
+    windows = {}
+    for w in EVENT_WINDOWS:
+        cars = np.array([r["car"][w] for r in rows])
+        sd = float(cars.std(ddof=1)) if len(cars) > 1 else 0.0
+        windows[w] = {**_dist(cars), "t_stat": float(cars.mean() / (sd / math.sqrt(len(cars)))) if sd > 0 else None}
+    out = {"events": rows, "windows": windows, "methodology": EVENT_METHOD}
+    if len(rows) < MIN_EVENTS:
+        return {**out, "available": False,
+                "reason": f"only {len(rows)} event(s) with a complete window (at least {MIN_EVENTS} needed)"}
+    return {**out, "available": True}
+
+
 # ---------------------------------------------------------------- analytical zones
 
 def _pivots(series: pd.Series, k: int, kind: str) -> list[float]:

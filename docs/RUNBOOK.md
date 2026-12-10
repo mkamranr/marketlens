@@ -98,6 +98,10 @@ Logs are JSON lines with `request_id` (also returned as the `x-request-id` respo
 **SEC EDGAR / Alpha Vantage**: fundamentals or macro show as unavailable with the reason; cached values (7/3 days)
 are used meanwhile. SEC requires a contact User-Agent (Settings → Data sources).
 
+**On-chain sources** (crypto research): keyless public APIs, cached for 6 hours. If a source is unreachable, that
+metric is listed as unavailable in the report and the run continues. Allow these outbound HTTPS hosts through
+firewalls or proxies: `mempool.space` (Bitcoin), `api.llama.fi` and `stablecoins.llama.fi` (Ethereum, Solana).
+
 ## 6. Worker and scheduler
 
 - Worker down (`marketlens_worker_up == 0`, runs stay *queued*): `docker compose --profile app logs --tail=200 worker`,

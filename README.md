@@ -7,7 +7,7 @@
 
 ### Self-hosted, evidence-first market research — AI agents that explain, never guess.
 
-Research stocks, ETFs, indices, crypto, forex and commodities with a team of AI agents whose every
+Research US and international stocks, ETFs, crypto, forex and commodities with a team of AI agents whose every
 number comes from code, every claim cites its source, and whose outlook follows published rules.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-34d399?style=flat-square)](LICENSE)
@@ -59,20 +59,32 @@ Most "AI trading" tools let a language model produce the answer. MarketLens inve
 ## Features
 
 **Research**
-- **16-step multi-agent workflow** (LangGraph): technical, historical analogues, quantitative forecasts,
-  fundamentals, correlation, news, macro/geopolitics, sector, risk, contrarian review, validation and synthesis.
+- **18-step multi-agent workflow** (LangGraph): technical, historical analogues, quantitative forecasts,
+  fundamentals, filing event study, correlation, on-chain activity, news, macro/geopolitics, sector, risk,
+  contrarian review, validation and synthesis.
+- **Event study** (equities): how the stock reacted to its past SEC 10-Q/10-K filings, using a market model
+  against SPY (cumulative abnormal returns over [-1,+1], [0,+5] and [0,+20] sessions, with t-statistics).
+- **On-chain agent** (crypto, code only): Bitcoin hashrate, difficulty, fees and mempool from mempool.space;
+  Ethereum and Solana DeFi TVL, stablecoin supply and DEX volume from DefiLlama. No API keys needed.
+- Event-study and on-chain findings are reported and cited, but they do not change the rule-based outlook label.
 - **Live agent workflow view** — watch agents hand off to each other as a flowchart: running, done, waiting, failed.
 - **Outlook per horizon** (1 day to 6 months) with evidence quality, probability ranges and analytical zones.
 - **Resumable runs** — checkpointed, so a restart continues where it stopped; partial results are kept and labelled.
 
 **Markets and data**
-- Stocks, ETFs, indices, crypto, forex and commodities with candlestick charts, overlays and 10+ indicators.
+- Stocks, ETFs, crypto, forex and commodities with candlestick charts, overlays and 10+ indicators.
+- **International markets**: Abu Dhabi (ADX), Dubai (DFM), London (LSE), Xetra, Euronext, Tokyo (TSE) and
+  Hong Kong (HKEX), each with its own holiday calendar, session hours and local currency. London, Xetra and Euronext
+  listings use Alpha Vantage where configured; UAE, Tokyo and Hong Kong listings have no provider yet and show
+  clearly labelled demo data.
+- Indices are tracked through their ETFs (SPY, QQQ), since index-level data needs paid licences.
 - Pluggable data providers with per-asset-class routing, fallbacks, rate budgets and freshness labels
   (Massive, Marketstack, Pyth Pro, Alpha Vantage; SEC EDGAR fundamentals; RSS and offline news bundles).
 - A built-in **demo mode** with clearly labelled synthetic data, so you can explore without any API keys.
 
 **Forecasting**
-- Random-walk baseline, historical drift and ridge regression on technical features, evaluated walk-forward (Brier score, calibration, interval coverage,
+- Six models: random-walk baseline, historical drift, ridge regression on technical features, AR(1) mean
+  reversion, EWMA trend and GARCH(1,1) volatility, evaluated walk-forward (Brier score, calibration, interval coverage,
   direction accuracy) with a public **forecast performance** dashboard and live outcome tracking.
 
 **Monitoring**
@@ -260,16 +272,16 @@ flowchart LR
     Worker --> Data["Market data · SEC EDGAR<br/>news · macro"]
 ```
 
-A research run follows a fixed graph. Code-only steps (market data, analogues, forecasts, correlation, risk,
-validation) produce the evidence; LLM agents explain it and must cite it; a contrarian agent challenges it; and the
+A research run follows a fixed graph. Code-only steps (market data, analogues, forecasts, event study, correlation,
+on-chain, risk, validation) produce the evidence; LLM agents explain it and must cite it; a contrarian agent challenges it; and the
 outlook label is computed by transparent rules — so the same evidence always produces the same label.
 
 ```mermaid
 flowchart LR
     V[Validate] --> M[Market data]
-    M --> T[Technical] & A[Analogues] & F[Forecasts] & FU[Fundamentals] & C[Correlation] & N[News search]
+    M --> T[Technical] & A[Analogues] & F[Forecasts] & FU[Fundamentals] & ES[Event study] & C[Correlation] & OC[On-chain] & N[News search]
     N --> NA[News analysis] & MA[Macro] & S[Sector]
-    T & A & F & FU & C & NA & MA & S --> R[Risk]
+    T & A & F & FU & ES & C & OC & NA & MA & S --> R[Risk]
     R --> CR[Contrarian review] --> VA[Validation] --> SY[Synthesis] --> RP[Report]
 ```
 
@@ -306,7 +318,8 @@ Interactive API documentation is served at `http://localhost:8000/docs`.
 ## Limitations
 
 - Market data is end-of-day (daily bars); there is no intraday or real-time streaming.
-- Exchange holiday calendars cover US venues; other exchanges use weekends only.
+- UAE holidays follow the published calendar, and Islamic holiday dates are estimates; Tokyo's lunch break is not modelled.
+- With Alpha Vantage's free (compact) plan, international listings get about 100 recent sessions of history.
 - Notifications are in-app (no email or webhooks yet).
 - Data quality depends on the providers and plans you configure; demo data is synthetic and always labelled.
 

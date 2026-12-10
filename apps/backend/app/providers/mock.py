@@ -5,10 +5,10 @@ EPOCH, so a given (symbol, date) always yields the same bar regardless of when i
 Every output is labelled freshness_status="demo".
 
 Conventions:
-- Daily bars are stamped at session OPEN (crypto/forex 00:00 UTC; others 09:30 exchange-local, returned
-  naive to exercise timezone normalization).
+- Daily bars are stamped at session OPEN (crypto/forex 00:00 UTC; others the exchange's regular open, local time,
+  returned naive to exercise timezone normalization).
 - Only completed sessions are returned (session close <= now), so no bar ever describes the future.
-- Calendar: crypto trades every day; everything else Mon–Fri. Exchange holidays are not modelled.
+- Calendar: crypto trades every day; everything else follows its exchange calendar (weekends and holidays).
 """
 
 import hashlib
@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 
 from app.providers.base import ProviderQuote, RawBar
+from app.quantitative import calendars
 
 EPOCH = date(2019, 1, 1)
 UTC_SESSION = {"crypto", "forex"}  # sessions defined in UTC: 00:00 -> 24:00
@@ -27,17 +28,16 @@ def _seed(symbol: str) -> int:
     return int.from_bytes(hashlib.sha256(symbol.encode()).digest()[:8], "big")
 
 
-def _trading_days(asset_class: str, end: date) -> list[date]:
+def _trading_days(asset_class: str, end: date, exchange: str | None = None) -> list[date]:
     days = (EPOCH + timedelta(n) for n in range((end - EPOCH).days + 1))
-    if asset_class == "crypto":
-        return list(days)
-    return [d for d in days if d.weekday() < 5]
+    return [d for d in days if calendars.is_trading_day(d, exchange, asset_class)]
 
 
 def _session_close_utc(d: date, instrument: dict) -> datetime:
     if instrument["asset_class"] in UTC_SESSION:
         return datetime.combine(d + timedelta(days=1), time(0, 0), tzinfo=timezone.utc)
-    return datetime.combine(d, time(16, 0), tzinfo=ZoneInfo(instrument["timezone"])).astimezone(timezone.utc)
+    close = calendars.session_hours(instrument.get("exchange"))[1]
+    return datetime.combine(d, close, tzinfo=ZoneInfo(instrument["timezone"])).astimezone(timezone.utc)
 
 
 class MockMarketDataProvider:
@@ -51,7 +51,8 @@ class MockMarketDataProvider:
         params = instrument["meta"]["mock"]
         asset_class = instrument["asset_class"]
         now = self._now()
-        days = [d for d in _trading_days(asset_class, now.date()) if _session_close_utc(d, instrument) <= now]
+        days = [d for d in _trading_days(asset_class, now.date(), instrument.get("exchange"))
+                if _session_close_utc(d, instrument) <= now]
         if not days:
             return []
         # One independent stream per quantity: value i depends only on (symbol, stream, i), so a past
@@ -74,7 +75,7 @@ class MockMarketDataProvider:
             if asset_class in UTC_SESSION:
                 ts = datetime.combine(d, time(0, 0), tzinfo=timezone.utc)
             else:
-                ts = datetime.combine(d, time(9, 30))  # naive, exchange-local
+                ts = datetime.combine(d, calendars.session_hours(instrument.get("exchange"))[0])  # naive, local
             out.append((d, RawBar(ts, round(opens[i], 6), round(highs[i], 6), round(lows[i], 6),
                                   round(closes[i], 6), round(float(volumes[i]), 0), round(closes[i], 6))))
         return out

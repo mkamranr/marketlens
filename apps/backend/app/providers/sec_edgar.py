@@ -45,6 +45,20 @@ def company_facts(cik: int, user_agent: str) -> dict:
     return _get(FACTS_URL.format(cik=cik), user_agent)
 
 
+FILING_TAGS = [*REVENUE_TAGS, "NetIncomeLoss", "EarningsPerShareDiluted"]
+
+
+def filings(facts: dict, limit: int = 40) -> list[dict]:
+    """Distinct periodic reports (10-Q and 10-K, originals only) with their filing dates, oldest first."""
+    seen: dict[str, dict] = {}
+    for tag in FILING_TAGS:
+        for rows in facts.get("us-gaap", {}).get(tag, {}).get("units", {}).values():
+            for r in rows:
+                if r.get("form") in ("10-Q", "10-K") and r.get("accn") and r.get("filed"):
+                    seen.setdefault(r["accn"], {"accession": r["accn"], "form": r["form"], "filed": r["filed"]})
+    return sorted(seen.values(), key=lambda f: f["filed"])[-limit:]
+
+
 def _days(start: str, end: str) -> int:
     return (date.fromisoformat(end) - date.fromisoformat(start)).days
 
@@ -102,7 +116,8 @@ def summarize(company: dict) -> dict | None:
     return {"metrics": {k: round(float(v), 6) for k, v in m.items() if v is not None},
             "fiscal_year": cur.get("fy"), "period_end": fy_end, "form": cur.get("form"), "filed": cur.get("filed"),
             "accession": cur.get("accn"), "entity_name": company.get("entityName"),
-            "shares_outstanding": shares["val"] if shares else None, "shares_as_of": shares["end"] if shares else None}
+            "shares_outstanding": shares["val"] if shares else None, "shares_as_of": shares["end"] if shares else None,
+            "filings": filings(facts)}
 
 
 def valuation(summary: dict, price: float | None) -> dict:

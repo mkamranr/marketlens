@@ -92,3 +92,14 @@ def test_freshness():
     assert freshness("real", None, now) == "unavailable"
     assert freshness("real", datetime(2026, 12, 1, tzinfo=timezone.utc), now) == "stale"
     assert freshness("real", datetime(2026, 12, 6, tzinfo=timezone.utc), now) == "ok"
+
+
+def test_mock_follows_exchange_calendar_and_session_hours():
+    hk = {**_inst("0700", tz="Asia/Hong_Kong"), "exchange": "HKEX", "currency": "HKD"}
+    p = MockMarketDataProvider(now=clock(2026, 2, 21, 0, 0))
+    days = [b.timestamp.date() for b in p.get_ohlcv(hk, "1d", date(2026, 2, 16), date(2026, 2, 20))]
+    assert days == [date(2026, 2, 16), date(2026, 2, 20)]  # Chinese New Year 17-19 Feb closed
+    assert p.get_ohlcv(hk, "1d", date(2026, 2, 20), date(2026, 2, 20))[0].timestamp == datetime(2026, 2, 20, 9, 30)
+    tokyo = {**_inst("7203", tz="Asia/Tokyo"), "exchange": "TSE", "currency": "JPY"}
+    q = MockMarketDataProvider(now=clock(2026, 12, 9, 7, 0)).get_quote(tokyo)  # 16:00 Tokyo, after the close
+    assert q.market_timestamp == datetime(2026, 12, 9, 6, 30, tzinfo=timezone.utc)  # 15:30 JST

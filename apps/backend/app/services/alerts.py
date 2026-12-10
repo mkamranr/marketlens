@@ -80,7 +80,8 @@ def evaluate(db: Session) -> dict:
         bar = market_data._latest_bar(db, inst)
         checked += 1
         if rule.kind == "data_stale":
-            status = market_data.freshness(market_data.current_provider_id(db, inst), bar.timestamp if bar else None, now)
+            status = market_data.freshness(market_data.current_provider_id(db, inst), bar.timestamp if bar else None, now,
+                                           inst=inst)
             condition = status in ("stale", "unavailable")
             detail = f"Freshness is {status}" + (f"; latest bar {bar.timestamp:%Y-%m-%d %H:%M} UTC." if bar else ".")
             event = bar.timestamp.isoformat() if bar else "none"

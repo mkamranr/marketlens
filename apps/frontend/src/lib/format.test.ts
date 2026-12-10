@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { direction, formatPct, formatPrice, formatUtc, priceUnit, toUnixSeconds } from "./format";
+import { direction, formatMoney, formatPct, formatPrice, formatUtc, priceUnit, toUnixSeconds } from "./format";
 
 describe("format", () => {
   it("signs percentages explicitly", () => {
@@ -14,6 +14,12 @@ describe("format", () => {
     expect(formatPrice(0.12345)).toBe("$0.1235");
     expect(formatPrice(110.5, "JPY")).toBe("110.50");
     expect(formatPrice(undefined)).toBe("—");
+  });
+
+  it("labels non-USD prices with their currency", () => {
+    expect(formatMoney(3820.5, "GBX")).toBe("3,820.50 GBX");
+    expect(formatMoney(210, "USD")).toBe("$210.00");
+    expect(formatMoney(null, "EUR")).toBe("—");
   });
 
   it("classifies direction", () => {

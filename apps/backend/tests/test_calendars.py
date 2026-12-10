@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from types import SimpleNamespace
 
 from app.quantitative import calendars
@@ -19,7 +19,42 @@ def test_exchange_holidays():
     assert calendars.is_trading_day(date(2026, 11, 26), "CRYPTO", "crypto")
     assert calendars.is_trading_day(date(2026, 11, 26), "FX", "forex")  # no FX exchange holidays
     assert not calendars.is_trading_day(date(2026, 11, 28), "FX", "forex")  # Saturday
-    assert calendars.is_trading_day(date(2026, 11, 26), "LSE", "equity")  # unknown exchange: weekends only
+    assert calendars.is_trading_day(date(2026, 11, 26), "LSE", "equity")  # US holiday, London open
+    assert calendars.is_trading_day(date(2026, 12, 25), "NOWHERE", "equity")  # unknown exchange: weekends only
+
+
+def test_international_exchange_holidays():
+    assert calendars.holiday_name(date(2026, 12, 28), "LSE", "equity") == "Boxing Day (observed)"
+    assert not calendars.is_trading_day(date(2026, 5, 1), "XETRA", "equity")  # Labour Day
+    assert not calendars.is_trading_day(date(2026, 4, 6), "EURONEXT", "equity")  # Easter Monday (TARGET)
+    assert not calendars.is_trading_day(date(2026, 1, 2), "TSE", "equity")  # New Year closure
+    assert calendars.holiday_name(date(2026, 2, 17), "HKEX", "equity") == "Chinese New Year"
+    assert calendars.holiday_name(date(2026, 12, 2), "DFM", "equity") == "National Day"
+    assert "Eid al-Fitr" in calendars.holiday_name(date(2026, 3, 20), "ADX", "equity")
+    assert not calendars.is_trading_day(date(2026, 3, 21), "ADX", "equity")  # Saturday: UAE weekend is Sat-Sun
+
+
+def test_international_session_hours():
+    assert calendars.session_hours("lse") == (time(8, 0), time(16, 30))
+    london_0830 = datetime(2026, 12, 9, 8, 30, tzinfo=timezone.utc)  # GMT in winter
+    assert market_status("equity", "Europe/London", london_0830, "LSE") == "open"
+    assert market_status("equity", "America/New_York", london_0830, "NYSE") == "closed"
+    tokyo_1000 = datetime(2026, 12, 9, 1, 0, tzinfo=timezone.utc)
+    assert market_status("equity", "Asia/Tokyo", tokyo_1000, "TSE") == "open"
+    assert market_status("equity", "Asia/Dubai", datetime(2026, 12, 9, 11, 30, tzinfo=timezone.utc), "DFM") == "closed"
+
+
+def test_freshness_ignores_exchange_holidays():
+    from app.services.market_data import freshness
+
+    eid = _inst(exchange="ADX", tz="Asia/Dubai")
+    last_close = datetime(2026, 3, 19, 11, 0, tzinfo=timezone.utc)  # Thu before Eid
+    tuesday = datetime(2026, 3, 24, 6, 0, tzinfo=timezone.utc)  # 5 days later, one session (Mon) missed
+    assert freshness("alphavantage", last_close, tuesday, inst=eid) == "ok"
+    assert freshness("alphavantage", last_close, tuesday) == "stale"  # without the calendar: plain 4-day rule
+    us = _inst()
+    assert freshness("massive", datetime(2026, 12, 2, 21, 0, tzinfo=timezone.utc),
+                     datetime(2026, 12, 8, 12, 0, tzinfo=timezone.utc), inst=us) == "stale"
 
 
 def test_market_status_closed_on_holiday():

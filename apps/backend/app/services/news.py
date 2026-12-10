@@ -77,11 +77,11 @@ def _pattern(term: str, case_sensitive: bool) -> re.Pattern:
 
 
 def match_instruments(title: str, body: str, instruments: list[Instrument]) -> list[tuple[str, float, str]]:
-    """Whole-word matches of aliases (case-insensitive) and symbols (case-sensitive, >=3 chars)."""
+    """Whole-word matches of aliases (case-insensitive) and symbols (case-sensitive, >=3 chars, not all digits)."""
     out = []
     for inst in instruments:
         terms = [(a, False) for a in (inst.meta or {}).get("aliases", [])]
-        if len(inst.symbol) >= 3:
+        if len(inst.symbol) >= 3 and not inst.symbol.isdigit():  # "0700" would match times like "0700 GMT"
             terms.append((inst.symbol, True))
         if any(_pattern(t, cs).search(title) for t, cs in terms):
             out.append((inst.id, 1.0, "title_mention"))

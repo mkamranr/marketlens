@@ -3,8 +3,10 @@
     validate_request -> market_data -+-> technical_analysis --------------------------+
                                      +-> historical_patterns -------------------------+
                                      +-> quant_forecast ------------------------------+
-                                     +-> fundamental_analysis ------------------------+-> risk_assessment
+                                     +-> fundamental_analysis ------------------------+
+                                     +-> event_study ---------------------------------+-> risk_assessment
                                      +-> correlation ---------------------------------+     -> contrarian_review
+                                     +-> onchain_analysis ----------------------------+
                                      +-> news_gathering -+-> news_analysis -----------+     -> validation
                                                          +-> macro_analysis ----------+     -> synthesis
                                                          +-> sector_analysis ---------+     -> report -> END
@@ -38,11 +40,11 @@ from app.models import AgentRun, EvidenceItem, Instrument, ResearchRun
 from app.providers import registry
 from app.quantitative import analysis, outlook
 from app.quantitative.horizons import HORIZONS
-from app.services import forecasting, market_data
+from app.services import forecasting, market_data, onchain, reference_data
 from app.services import news as news_service
 
 log = logging.getLogger(__name__)
-GRAPH_VERSION = "research-v0.4"
+GRAPH_VERSION = "research-v0.5"
 
 # (agent name, timeline label, routing task or None). Order = display order.
 STEPS: list[tuple[str, str, str | None]] = [
@@ -52,7 +54,9 @@ STEPS: list[tuple[str, str, str | None]] = [
     ("historical_patterns", "Finding historical analogues", None),
     ("quant_forecast", "Running quantitative forecasts", None),
     ("fundamental_analysis", "Analyzing fundamentals", "fundamental_analysis"),
+    ("event_study", "Studying reactions to past filings", None),
     ("correlation", "Measuring correlations", None),
+    ("onchain_analysis", "Analyzing on-chain activity", None),
     ("news_gathering", "Gathering news and events", None),
     ("news_analysis", "Analyzing news", "news_analysis"),
     ("macro_analysis", "Assessing macro and geopolitical factors", "macro_analysis"),
@@ -69,7 +73,7 @@ TASKS = {name: task for name, _, task in STEPS if task}
 QUICK_STEPS = {"validate_request", "market_data", "technical_analysis", "quant_forecast", "news_gathering",
                "news_analysis", "risk_assessment", "validation", "report"}
 PARALLEL_AFTER_MARKET = ["technical_analysis", "historical_patterns", "quant_forecast", "fundamental_analysis",
-                         "correlation", "news_gathering"]
+                         "event_study", "correlation", "onchain_analysis", "news_gathering"]
 PARALLEL_AFTER_NEWS = ["news_analysis", "macro_analysis", "sector_analysis"]
 # Normal-path edges of the graph below (conditional fallbacks to "report" omitted); drawn as the workflow chart.
 EDGES: list[tuple[str, str]] = (
@@ -268,6 +272,31 @@ def fundamental(db: Session, state: ResearchState) -> AgentOutcome | None:
     return fundamental_agent.run(db, LLMGateway(db), _instrument(db, state))
 
 
+def event_study_step(db: Session, state: ResearchState) -> AgentOutcome:
+    """Abnormal returns vs SPY around the company's past 10-Q/10-K filings (code-only, descriptive)."""
+    inst = _instrument(db, state)
+    if inst.asset_class != "equity":
+        return AgentOutcome(output={}, skipped=f"event studies use SEC filings and do not apply to "
+                                               f"{inst.asset_class} instruments")
+    events = reference_data.filing_events(db, inst)
+    if not events["available"]:
+        return AgentOutcome(output={}, skipped=events["reason"])
+    bench = db.scalar(select(Instrument).where(Instrument.symbol == "SPY", Instrument.active.is_(True)))
+    if bench is None:
+        return AgentOutcome(output={}, skipped="the SPY benchmark is not available")
+    bars, b = _bars(db, inst), _bars(db, bench)
+    if registry.is_demo(bars["provider_id"].iloc[-1]) != registry.is_demo(b["provider_id"].iloc[-1]):
+        return AgentOutcome(output={}, skipped="not computed: one of the instrument and SPY is synthetic demo data")
+    study = analysis.event_study(bars, b, events["filings"])
+    warnings = [] if study["available"] else [f"Insufficient events: {study['reason']}."]
+    evidence = [{"source_type": "sec_filing", "source_id": f"sec:{events['cik']}:{e['accession']}",
+                 "claim": f"{e['form']} filed {e['filed']}: abnormal return {e['car']['[-1,+1]']:+.2%} over "
+                          f"sessions -1 to +1 vs SPY", "sentiment": "neutral", "confidence": "medium"}
+                for e in study["events"]]
+    return AgentOutcome(output={"study": study, "benchmark": "SPY", "cik": events["cik"]}, warnings=warnings,
+                        evidence=evidence)
+
+
 def correlation(db: Session, state: ResearchState) -> AgentOutcome:
     inst = _instrument(db, state)
     bars = _bars(db, inst)
@@ -289,9 +318,25 @@ def correlation(db: Session, state: ResearchState) -> AgentOutcome:
             warnings.append(f"{symbol}: fewer than 60 common sessions.")
             continue
         rows.append({"benchmark": symbol, "name": bench.name, **c})
-    return AgentOutcome(output={"benchmarks": rows, "methodology": "Pearson correlation and beta of daily log "
-                                "returns over up to 252 common sessions (dates where both have a close)."},
-                        warnings=warnings)
+    method = ("Pearson correlation and beta of daily log returns over up to 252 common sessions (dates where both "
+              "have a close).")
+    if inst.asset_class == "equity" and inst.currency != "USD":
+        method += (f" {inst.symbol} is priced in {inst.currency} and the benchmarks in USD, so the figures include "
+                   "currency moves and different market hours.")
+    return AgentOutcome(output={"benchmarks": rows, "methodology": method}, warnings=warnings)
+
+
+def onchain_analysis(db: Session, state: ResearchState) -> AgentOutcome:
+    """Network and DeFi activity for BTC, ETH and SOL from free public APIs (code-only, reported not scored)."""
+    inst = _instrument(db, state)
+    if inst.asset_class != "crypto":
+        return AgentOutcome(output={}, skipped=f"on-chain analysis does not apply to {inst.asset_class} instruments")
+    data = onchain.metrics(db, inst.symbol)
+    if not data["available"]:
+        return AgentOutcome(output={}, skipped=data["reason"])
+    evidence = [{"source_type": "onchain", "source_id": m["source_id"], "claim": m["statement"],
+                 "sentiment": m["stance"], "confidence": "medium"} for m in data["metrics"]]
+    return AgentOutcome(output=data, warnings=[f"On-chain {m}." for m in data["missing"]], evidence=evidence)
 
 
 def gather_news(db: Session, state: ResearchState) -> AgentOutcome:
@@ -369,6 +414,16 @@ def _findings(state: ResearchState, trend: str | None, flags: list[dict]) -> lis
             add(name.split("_")[0], STANCE.get(f["direction"], "neutral"), f"{f['factor']}: {f['mechanism']}")
     for f in flags:
         add("risk", "bearish", f["detail"][0].upper() + f["detail"][1:] + ".")
+    study = _out(state, "event_study").get("study") or {}
+    if study.get("available"):
+        w = study["windows"]["[-1,+1]"]
+        t = w.get("t_stat")
+        stance = "neutral" if t is None or abs(t) < 2 else "bullish" if w["mean"] > 0 else "bearish"
+        add("event_study", stance, f"Around the last {w['n']} SEC filings the stock's abnormal return vs SPY over "
+                                   f"sessions -1 to +1 averaged {w['mean']:+.2%} (t = "
+                                   f"{'n/a' if t is None else f'{t:.1f}'}; past reactions, not a forecast).")
+    for m in _out(state, "onchain_analysis").get("metrics", []):
+        add("onchain", m["stance"], m["statement"])
     for c in _out(state, "correlation").get("benchmarks", []):
         add("correlation", "neutral", f"Correlation with {c['benchmark']} {c['correlation']:.2f}, beta "
                                       f"{c['beta']:.2f} over {c['sessions']} sessions.")
@@ -496,8 +551,8 @@ def validate(db: Session, state: ResearchState) -> AgentOutcome:
           "critical")
 
     missing = [] if state.get("horizons") else ["No forecast horizons were requested."]
-    for name in ("fundamental_analysis", "macro_analysis", "sector_analysis", "historical_patterns", "correlation",
-                 "contrarian_review"):
+    for name in ("fundamental_analysis", "event_study", "macro_analysis", "sector_analysis", "historical_patterns",
+                 "correlation", "onchain_analysis", "contrarian_review"):
         out = _out(state, name)
         if _status(state, name) == "skipped" and out.get("skipped_reason"):
             missing.append(f"{LABELS[name]}: {out['skipped_reason']}.")
@@ -582,7 +637,9 @@ def build_report(db: Session, state: ResearchState) -> AgentOutcome:
         "news": _section(state, "news_analysis"),
         "macro": _section(state, "macro_analysis", "macro", "assessment", "articles"),
         "sector": _section(state, "sector_analysis", "assessment", "articles"),
+        "event_study": _section(state, "event_study", "study", "benchmark"),
         "correlation": _section(state, "correlation", "benchmarks", "methodology"),
+        "onchain": _section(state, "onchain_analysis", "chain", "metrics", "missing", "methodology"),
         "risk": {"status": statuses.get("risk_assessment"), **(ra.get("risk") or {})},
         "zones": ra.get("zones", []),
         "invalidation": ra.get("invalidation", []),
@@ -608,6 +665,10 @@ def build_report(db: Session, state: ResearchState) -> AgentOutcome:
             "Fundamentals come from the company's latest annual SEC filing (XBRL), with valuation ratios computed "
             "from the latest close; US macro series come from Alpha Vantage. Both are cached, and values the LLM "
             "repeats are checked against the source data.",
+            "The event study measures past abnormal returns (market model vs SPY) around the company's 10-Q and "
+            "10-K filing dates from SEC EDGAR. It describes past reactions and is reported but not scored.",
+            "On-chain metrics (Bitcoin: mempool.space; Ethereum, Solana: DefiLlama) are fetched from free public "
+            "APIs and summarized in code as 30-day changes; they are reported but not scored.",
             "News is collected only from allow-listed sources, de-duplicated by canonical URL, and linked to "
             "instruments by whole-word symbol/alias matches. Claims must quote the article text verbatim; macro and "
             "sector factors must cite a data series or quote an article.",
@@ -630,7 +691,8 @@ def build_graph(checkpointer=None):
     g = StateGraph(ResearchState)
     nodes = {"validate_request": validate_request, "market_data": collect_market_data,
              "technical_analysis": technical, "historical_patterns": historical_patterns,
-             "quant_forecast": quant_forecast, "fundamental_analysis": fundamental, "correlation": correlation,
+             "quant_forecast": quant_forecast, "fundamental_analysis": fundamental,
+             "event_study": event_study_step, "correlation": correlation, "onchain_analysis": onchain_analysis,
              "news_gathering": gather_news, "news_analysis": analyze_news, "macro_analysis": macro,
              "sector_analysis": sector, "risk_assessment": risk_assessment, "contrarian_review": contrarian,
              "validation": validate, "synthesis": synthesis, "report": build_report}

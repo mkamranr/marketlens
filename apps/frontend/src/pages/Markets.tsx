@@ -33,8 +33,9 @@ function Table({ items }: { items: SnapshotItem[] }) {
             onKeyDown={(e) => e.key === "Enter" && navigate(`/instruments/${i.id}`)}
             className="cursor-pointer border-t border-ink-700 hover:bg-ink-700/40">
             <td className="py-2.5">
-              <p className="font-semibold">{i.symbol}</p>
-              <p className="text-xs text-ink-400">{i.name}</p>
+              <p className="font-semibold">{i.symbol}
+                {q.freshness_status === "demo" && <span className="ml-1.5 text-[10px] font-semibold tracking-wide text-warn">DEMO</span>}</p>
+              <p className="text-xs text-ink-400">{i.name}{i.asset_class === "equity" && <> · {i.exchange}</>}</p>
             </td>
             <td className="text-right tabular-nums">{formatPrice(q.price, priceUnit(i))} <span className="text-xs text-ink-400">{priceUnit(i)}</span></td>
             <td className="text-right"><Change fraction={q.change_pct} /></td>

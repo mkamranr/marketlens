@@ -20,7 +20,9 @@ class MarketstackProvider(HttpProvider):
         return self.settings.get("base_url", "https://api.marketstack.com/v2").rstrip("/")
 
     def supports(self, instrument: dict) -> bool:
-        return instrument["asset_class"] in ("equity", "etf")
+        # Non-US listings need an explicit meta.symbols.marketstack ticker (e.g. VOD.XLON); never guessed.
+        override = (instrument["meta"].get("symbols") or {}).get("marketstack")
+        return instrument["asset_class"] in ("equity", "etf") and (instrument.get("currency") == "USD" or bool(override))
 
     def _check(self, body: dict) -> None:
         err = body.get("error")

@@ -53,6 +53,19 @@ def client(db_url, tmp_path_factory):
         yield c
 
 
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """Provider HTTP fails like an unreachable host unless a test injects its own MockTransport."""
+    import httpx
+
+    from app.providers import http as phttp
+
+    def refuse(request):
+        raise httpx.ConnectError("network access is disabled in tests", request=request)
+
+    monkeypatch.setattr(phttp, "client_factory", lambda **kw: httpx.Client(transport=httpx.MockTransport(refuse), **kw))
+
+
 @pytest.fixture
 def instrument_id(client):
     def lookup(symbol: str) -> str:
