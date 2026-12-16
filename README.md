@@ -10,6 +10,15 @@
 Research US and international stocks, ETFs, crypto, forex and commodities with a team of AI agents whose every
 number comes from code, every claim cites its source, and whose outlook follows published rules.
 
+[![CI](https://img.shields.io/github/actions/workflow/status/mkamranr/marketlens/ci.yml?branch=main&label=CI&style=flat-square&logo=githubactions&logoColor=white)](https://github.com/mkamranr/marketlens/actions/workflows/ci.yml)
+[![CD](https://img.shields.io/github/actions/workflow/status/mkamranr/marketlens/release.yml?label=CD&style=flat-square&logo=docker&logoColor=white)](https://github.com/mkamranr/marketlens/actions/workflows/release.yml)
+[![Latest release](https://img.shields.io/github/v/release/mkamranr/marketlens?style=flat-square&color=8b7ff0)](https://github.com/mkamranr/marketlens/releases/latest)
+[![Docker images](https://img.shields.io/badge/ghcr.io-images-2496ed?style=flat-square&logo=docker&logoColor=white)](https://github.com/mkamranr?tab=packages&repo_name=marketlens)
+[![Last commit](https://img.shields.io/github/last-commit/mkamranr/marketlens?style=flat-square)](https://github.com/mkamranr/marketlens/commits/main)
+[![Open issues](https://img.shields.io/github/issues/mkamranr/marketlens?style=flat-square)](https://github.com/mkamranr/marketlens/issues)
+[![Stars](https://img.shields.io/github/stars/mkamranr/marketlens?style=flat-square)](https://github.com/mkamranr/marketlens/stargazers)
+[![Top language](https://img.shields.io/github/languages/top/mkamranr/marketlens?style=flat-square)](https://github.com/mkamranr/marketlens)
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-34d399?style=flat-square)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.162-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -199,6 +208,13 @@ instruments on start.
 | `worker` | Executes research runs and scheduled jobs |
 | `postgres` | TimescaleDB / PostgreSQL — all application data |
 | `redis` | Cache |
+
+**Prebuilt images** for each release are published to GitHub Container Registry:
+
+```bash
+docker pull ghcr.io/mkamranr/marketlens-backend:1.0.0
+docker pull ghcr.io/mkamranr/marketlens-frontend:1.0.0
+```
 
 Upgrading is `git pull && docker compose --profile app up -d --build`. For backups, monitoring and recovery
 procedures see the **[operations runbook](docs/RUNBOOK.md)**.
