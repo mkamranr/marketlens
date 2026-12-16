@@ -28,7 +28,7 @@ jobs:
           cache: pip
           cache-dependency-path: apps/backend/pyproject.toml
       - run: pip install -e ".[dev]"
-      - run: pytest -q
+      - run: python -m pytest -q
 
   frontend:
     name: Frontend typecheck, tests and build
